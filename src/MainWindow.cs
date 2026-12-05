@@ -707,7 +707,7 @@ namespace BunkoShelf
             Grid.SetRowSpan(_dropOverlay, 2);
             _dropInnerBox = new Border
             {
-                Width = 400,
+                Width = 460,
                 Height = 172,
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
@@ -716,9 +716,12 @@ namespace BunkoShelf
             };
             _dropLabel = new TextBlock
             {
-                Text = "松开鼠标，将 EPUB 轻小说陈列上架",
+                Text = "松开鼠标，将电子书陈列上架（支持 EPUB / TXT / PDF / MOBI / DOCX / MD / CBZ 等）",
                 FontFamily = new FontFamily("Noto Serif SC, STSong"),
-                FontSize = 16,
+                FontSize = 14.5,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(28, 0, 28, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -755,6 +758,7 @@ namespace BunkoShelf
         {
             SaveWindowBounds();
             _library.SaveState();
+            BookResourceCache.DisposeAll();
         }
 
         private void RestoreWindowBounds()
@@ -1125,7 +1129,10 @@ namespace BunkoShelf
         private void PopulateEditorialSpec(BookItem book)
         {
             string pub = string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher.Trim();
-            _specImprint.Text = SpaceOutLabel(pub);
+            string fmt = string.IsNullOrWhiteSpace(book.Format) ? "EPUB" : book.Format.ToUpperInvariant();
+            _specImprint.Text = pub.IndexOf(fmt, StringComparison.OrdinalIgnoreCase) >= 0
+                ? SpaceOutLabel(pub)
+                : (SpaceOutLabel(pub) + "   ·   " + fmt);
             _specTitle.Text = book.Title;
             _specAuthor.Text = (string.IsNullOrWhiteSpace(book.Author) ? "佚名" : book.Author) + "　著";
 
@@ -1182,7 +1189,7 @@ namespace BunkoShelf
             {
                 Rect latestRect = _shelfView.GetBookScreenRect(_activeBook.Id, _stageRoot);
                 _stage3D.StartReturnToShelf(latestRect);
-                ShowInlineNotice("无法打开书籍", "解析 EPUB 时遇到问题：" + ex.Message);
+                ShowInlineNotice("无法打开书籍", "解析书籍文件时遇到问题：" + ex.Message);
             }
         }
 
@@ -1302,8 +1309,8 @@ namespace BunkoShelf
         {
             OpenFileDialog dlg = new OpenFileDialog
             {
-                Title = "导入轻小说 EPUB 文件",
-                Filter = "EPUB 电子书 (*.epub)|*.epub|所有文件 (*.*)|*.*",
+                Title = "导入轻小说与电子书",
+                Filter = BookImporter.OpenFileDialogFilter,
                 Multiselect = true
             };
             if (dlg.ShowDialog(this) == true)
@@ -1315,8 +1322,8 @@ namespace BunkoShelf
         private void ImportEpubFilesAsync(string[] paths, bool openFirstAfter)
         {
             if (_isImporting || paths == null || paths.Length == 0) return;
-            string[] epubs = paths.Where(p => !string.IsNullOrEmpty(p) && p.EndsWith(".epub", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (epubs.Length == 0) return;
+            string[] supported = paths.Where(p => !string.IsNullOrEmpty(p) && File.Exists(p) && BookImporter.IsSupportedFile(p)).ToArray();
+            if (supported.Length == 0) return;
 
             _isImporting = true;
             _importText.Text = "导入中…";
@@ -1327,7 +1334,7 @@ namespace BunkoShelf
             {
                 List<ImportPrep> preps = new List<ImportPrep>();
                 List<string> errors = new List<string>();
-                foreach (string path in epubs)
+                foreach (string path in supported)
                 {
                     try
                     {
@@ -1371,7 +1378,7 @@ namespace BunkoShelf
                     }
                     else if (duplicates > 0 && added == 0 && !openFirstAfter)
                     {
-                        ShowInlineNotice("藏书已在书架中", string.Format("跳过 {0} 本重复的 EPUB 文件。", duplicates));
+                        ShowInlineNotice("藏书已在书架中", string.Format("跳过 {0} 本重复的书籍文件。", duplicates));
                     }
 
                     if (openFirstAfter && firstBook != null && !firstBook.IsMissing)
@@ -1388,8 +1395,8 @@ namespace BunkoShelf
             if (book == null) return;
             OpenFileDialog dlg = new OpenFileDialog
             {
-                Title = string.Format("为《{0}》重新指定 EPUB 文件", book.Title),
-                Filter = "EPUB 电子书 (*.epub)|*.epub|所有文件 (*.*)|*.*"
+                Title = string.Format("为《{0}》重新指定书籍文件", book.Title),
+                Filter = BookImporter.OpenFileDialogFilter
             };
             if (dlg.ShowDialog(this) == true)
             {
@@ -1601,7 +1608,7 @@ namespace BunkoShelf
         {
             foreach (string f in files)
             {
-                if (!string.IsNullOrEmpty(f) && f.EndsWith(".epub", StringComparison.OrdinalIgnoreCase)) return true;
+                if (!string.IsNullOrEmpty(f) && BookImporter.IsSupportedFile(f)) return true;
             }
             return false;
         }

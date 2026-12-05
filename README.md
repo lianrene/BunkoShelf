@@ -5,10 +5,10 @@
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero-2E8B57?style=flat-square)](#技术亮点)
 [![License](https://img.shields.io/badge/License-MIT-A31F34?style=flat-square)](./LICENSE)
 
-**轻书柜（BunkoShelf）** 是一款专为轻小说与文库本打造的 **Windows 原生 3D EPUB 书架与阅读器**。  
-采用纯 C# 与 Windows 内置 .NET Framework 4.x WPF 编写，**零第三方依赖**，编译为单文件（约 240 KB），开箱即用。
+**轻书柜（BunkoShelf）** 是一款专为轻小说与文库本打造的 **Windows 原生 3D 多格式电子书架与阅读器**。  
+采用纯 C#、Windows 内置 .NET Framework 4.x WPF 与原生 Direct2D PDF 引擎编写，**零第三方依赖**，编译为单文件（约 290 KB），开箱即用。
 
-> A zero-dependency, native Windows WPF 3D EPUB bookshelf and Japanese bunkobon reader featuring tactile 3D book pull-out & curved page-turn physics, authentic vertical right-to-left typography with Ruby (furigana), and a single ~240 KB executable.
+> A zero-dependency, native Windows WPF 3D multi-format bookshelf and Japanese bunkobon reader (EPUB / TXT / PDF / MOBI / AZW3 / DOCX / MD / HTML / FB2 / CBZ / ZIP) featuring tactile 3D book pull-out & curved page-turn physics, authentic vertical right-to-left typography with Ruby (furigana), and a single ~290 KB executable.
 
 ![轻书柜 · 昼间素宣画廊](docs/screenshots/gallery-daylight.png)
 
@@ -31,7 +31,11 @@
 - **跨重排锚点定位**：调整字号、切换字体（宋体 / 黑体 / 楷体）、切换横竖排或缩放窗口时自动保位，不丢阅读进度。
 - **细节与工具**：随进度动态变化的左右叠纸厚度、全屏插画灯箱（LRU 懒解码）、目录抽屉、书签（`Ctrl+D`）、全文检索（`Ctrl+F`）、全屏模式（`F11`）及 3 款纸色主题（宣白 / 暖米 / 墨夜）。
 
-### 4. 单文件便携 & 容灾持久化
+### 4. 原生多格式全兼容（零外部依赖）
+- **流式电子书**：完整支持 **EPUB 2/3**、**TXT**（自动识别 UTF-8 / GB18030 / GBK / Big5 / Shift-JIS / UTF-16 防乱码、智能分章、支持青空/なろう `｜漢字《かんじ》` 注音与同目录封面）、**MOBI / AZW / AZW3 / KF8 / PRC**（纯 C# PalmDB + PalmDOC LZ77 解压、KF8 `BOUNDARY`、EXTH 元数据封面、`recindex`/`kindle:embed` 插画，以及清晰的 DRM 保护提示）、**DOCX**（OpenXML 标题分章、`<w:ruby>` 振假名、按需解码内嵌插画）、**Markdown**（YAML Frontmatter 与本地插画）、**HTML / XHTML**（`<ruby>` 与 Base64/相对插画）、**FB2**（FictionBook 2 XML 与内嵌封面插画）。
+- **固定版式与图集**：原生接入 Windows 10/11 内置 Direct2D `Windows.Data.Pdf` 渲染 **PDF**（真实页数映射书脊厚度、首页作封面、14 页 LRU 按需高清渲染、支持 3D 翻页与右翻/左翻切换）；智能识别 **CBZ / ZIP**（支持自然数字排序的漫画/画集卷册与文件夹目录、`.fb2.zip`、压缩 `.epub` 及多章节文本合集包）。
+
+### 5. 单文件便携 & 容灾持久化
 - **零安装绿色运行**：全部藏书、封面缓存与阅读进度以相对路径保存在程序同级目录（`Library/`、`Covers/`、`library.json`），采用原子写入与 `.bak` 自动恢复机制；即使原文件移动也能温和提示重连，不误删进度。
 - **开箱示例书库**：首次启动自动生成 6 本不同厚度的标准 EPUB 3 轻小说演示文件，立刻体验书脊厚薄对比、插画灯箱与 3D 翻页。
 
@@ -58,7 +62,7 @@
 ### 方式一：直接下载运行（推荐）
 1. 前往 [**Releases**](https://github.com/lianrene/BunkoShelf/releases) 下载最新版 `BunkoShelf.exe`。
 2. 放进任意文件夹双击运行即可（首次运行会自动生成 6 本演示文库本）。
-3. 点击右上角 **「+ 导入藏书」**，或直接将 `.epub` 文件拖入窗口（亦支持命令行传入 `.epub` 路径直接打开）。
+3. 点击右上角 **「+ 导入藏书」**，或直接将 `.epub` / `.txt` / `.pdf` / `.mobi` / `.azw3` / `.docx` / `.md` / `.html` / `.fb2` / `.cbz` / `.zip` 文件拖入窗口（亦支持命令行传入路径直接打开）。
 
 ### 方式二：从源码编译
 无需安装 Visual Studio 或 .NET SDK，仅需 Windows 自带的 PowerShell 与 .NET Framework 4.x：
@@ -69,7 +73,7 @@ cd BunkoShelf
 .\build.ps1
 ```
 
-编译完成后将生成 `dist\BunkoShelf.exe`（约 240 KB），直接运行即可：
+编译完成后将生成 `dist\BunkoShelf.exe`（约 290 KB），直接运行即可：
 
 ```powershell
 .\dist\BunkoShelf.exe
@@ -102,14 +106,18 @@ cd BunkoShelf
 BunkoShelf/
 ├── build.ps1                     # 零依赖构建脚本（直接调用系统 csc.exe）
 ├── src/
-│   ├── Program.cs                # 程序入口、命令行 .epub 打开与自动化截图钩子
+│   ├── Program.cs                # 程序入口、命令行多格式打开、WinRT 退出保护与自动化截图钩子
 │   ├── MainWindow.cs             # 主窗口、无边框顶栏、3D 鉴赏编辑面板与流程调度
 │   ├── BookshelfView.cs          # 「无书柜」画廊书脊墙与拖拽排序
 │   ├── Book3DStage.cs            # WPF Viewport3D 舞台、取书动画与 28 段曲面翻页
 │   ├── ReaderView.cs             # 阅读器视图、叠纸边缘、目录/书签/搜索与插画灯箱
-│   ├── BookPaginator.cs          # 竖排右开 / 横排两端对齐排版引擎、禁则与 Ruby 注音
+│   ├── BookPaginator.cs          # 竖排右开 / 横排两端对齐排版引擎、固定版式渲染与 Ruby 注音
 │   ├── BookTextureFactory.cs     # 书脊/封面/腰封纹理与矢量应用图标生成
+│   ├── BookImporter.cs           # 多格式统一导入路由与文件魔数兜底识别
 │   ├── EpubParser.cs             # EPUB 2/3 解析器（OPF、NCX/NAV 目录、XHTML 与插画）
+│   ├── TextAndDocParsers.cs      # TXT（CJK 编码识别）、DOCX、Markdown、HTML、FB2 解析器
+│   ├── MobiParser.cs             # 纯 C# Kindle MOBI / AZW / AZW3 / KF8 / PRC 解析器
+│   ├── FixedPageParsers.cs       # 原生 Windows Direct2D PDF 与智能 CBZ / ZIP 归档解析器
 │   ├── LibraryManager.cs         # 书库持久化（相对路径、原子写入与 .bak 恢复）
 │   ├── DemoBookGenerator.cs      # 内置 6 本标准 EPUB 3 演示轻小说生成器
 │   ├── Models.cs                 # 数据模型、设计 Token、Ruby 文本编码与工具类
@@ -122,7 +130,7 @@ BunkoShelf/
 
 ## 技术亮点
 
-- **零外部依赖**：仅引用 Windows 原生 WPF 与 .NET Framework 4.x 系统程序集（`PresentationCore`、`PresentationFramework`、`WindowsBase`、`System.IO.Compression` 等）。
+- **零外部依赖**：仅引用 Windows 原生 WPF、.NET Framework 4.x 系统程序集（`PresentationCore`、`PresentationFramework`、`WindowsBase`、`System.IO.Compression` 等）及 Windows 10/11 系统自带 WinMetadata（`Windows.Data.Pdf`）。
 - **低内存与高性能**：3D 舞台复用阴影材质与曲面网格实现零逐帧堆分配；插画采用 LRU 缓存按需解码；书脊阴影采用冻结渐变画刷避免 WPF 软件光栅模糊卡顿。
 
 ---

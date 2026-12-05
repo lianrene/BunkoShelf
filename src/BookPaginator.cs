@@ -132,13 +132,70 @@ namespace BunkoShelf
             _bodyTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
             _headingTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-            if (IsVertical)
+            if (Epub != null && Epub.IsFixedPageBook && Epub.FixedPageProvider != null)
+            {
+                PaginateFixedPages();
+            }
+            else if (IsVertical)
             {
                 PaginateVerticalBunko();
             }
             else
             {
                 PaginateHorizontalJustified();
+            }
+        }
+
+        private void PaginateFixedPages()
+        {
+            int count = Epub.FixedPageProvider.PageCount;
+            if (count <= 0)
+            {
+                Pages.Add(new RenderedPageData { PageIndex = 0, ChapterIndex = 0, ChapterTitle = Epub.Title ?? "正文" });
+                ChapterStartPage[0] = 0;
+                return;
+            }
+
+            // Map fixed-page landmark chapters (stored in ChapterData.Href as 0-based start page index)
+            List<int> chStarts = new List<int>();
+            if (Epub.Chapters != null && Epub.Chapters.Count > 0)
+            {
+                for (int c = 0; c < Epub.Chapters.Count; c++)
+                {
+                    int sp;
+                    if (!int.TryParse(Epub.Chapters[c].Href, out sp)) sp = 0;
+                    sp = Math.Max(0, Math.Min(count - 1, sp));
+                    ChapterStartPage[c] = sp;
+                    chStarts.Add(sp);
+                }
+            }
+            else
+            {
+                ChapterStartPage[0] = 0;
+                chStarts.Add(0);
+            }
+
+            for (int p = 0; p < count; p++)
+            {
+                int chIdx = 0;
+                for (int c = chStarts.Count - 1; c >= 0; c--)
+                {
+                    if (p >= chStarts[c]) { chIdx = c; break; }
+                }
+                string chTitle = (Epub.Chapters != null && chIdx < Epub.Chapters.Count)
+                    ? Epub.Chapters[chIdx].Title
+                    : Epub.FixedPageProvider.GetPageTitle(p);
+
+                RenderedPageData rp = new RenderedPageData
+                {
+                    PageIndex = p,
+                    ChapterIndex = chIdx,
+                    ChapterTitle = chTitle,
+                    HasAnchor = true,
+                    StartBlock = p,
+                    StartOffset = 0
+                };
+                Pages.Add(rp);
             }
         }
 
@@ -1205,6 +1262,52 @@ namespace BunkoShelf
             }
 
             if (pageIndex < 0 || pageIndex >= Pages.Count) return;
+
+            // Fixed-page books (PDF / CBZ / Image ZIP): render crisp page image fitted cleanly into physical spread!
+            if (Epub != null && Epub.IsFixedPageBook && Epub.FixedPageProvider != null)
+            {
+                int targetPx = (int)Math.Ceiling(PageWidth * Math.Max(1.6, PixelsPerDip * 1.5));
+                BitmapSource pageBmp = Epub.FixedPageProvider.RenderPage(pageIndex, targetPx);
+                if (pageBmp != null)
+                {
+                    double padSide = 16.0;
+                    double padTopBot = 20.0;
+                    double availW = Math.Max(60.0, PageWidth - padSide * 2.0);
+                    double availH = Math.Max(60.0, PageHeight - padTopBot * 2.0 - 16.0);
+                    double scale = Math.Min(availW / Math.Max(1, pageBmp.PixelWidth), availH / Math.Max(1, pageBmp.PixelHeight));
+                    double dw = pageBmp.PixelWidth * scale;
+                    double dh = pageBmp.PixelHeight * scale;
+                    double dx = (PageWidth - dw) * 0.5;
+                    double dy = padTopBot + (availH - dh) * 0.5;
+                    dc.DrawImage(pageBmp, new Rect(dx, dy, dw, dh));
+                }
+
+                // Re-apply subtle spine gutter shadow softly over the inner binding edge for physical book realism
+                if (drawGutterShadow)
+                {
+                    LinearGradientBrush overGutter = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+                    byte peak = night ? (byte)54 : (byte)24;
+                    if (isLeftPage)
+                    {
+                        overGutter.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.88));
+                        overGutter.GradientStops.Add(new GradientStop(Color.FromArgb(peak, 20, 16, 12), 1.0));
+                    }
+                    else
+                    {
+                        overGutter.GradientStops.Add(new GradientStop(Color.FromArgb(peak, 20, 16, 12), 0.0));
+                        overGutter.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.12));
+                    }
+                    overGutter.Freeze();
+                    dc.DrawRectangle(overGutter, null, pageRect);
+                }
+
+                Brush mutedFix = ColorUtil.FrozenBrush(Color.FromArgb(165, muted.R, muted.G, muted.B));
+                FormattedText pftFix = new FormattedText(
+                    (pageIndex + 1).ToString(), CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, OrnamentTypeface, 10.2, mutedFix, PixelsPerDip);
+                double pxf = isLeftPage ? 20.0 : (PageWidth - 20.0 - pftFix.Width);
+                dc.DrawText(pftFix, new Point(pxf, PageHeight - 24.0));
+                return;
+            }
 
             RenderedPageData page = Pages[pageIndex];
             Brush inkBrush = ColorUtil.FrozenBrush(ink);

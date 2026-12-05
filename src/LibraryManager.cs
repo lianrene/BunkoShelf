@@ -66,6 +66,11 @@ namespace BunkoShelf
             {
                 b.EpubPath = ResolveOrHealPath(b.EpubPath, DemoDir, LibraryDir);
                 b.CoverCachePath = ResolveOrHealPath(b.CoverCachePath, CoversDir, null);
+                if (string.IsNullOrEmpty(b.Format))
+                {
+                    string ext = Path.GetExtension(b.EpubPath ?? string.Empty).TrimStart('.').ToUpperInvariant();
+                    b.Format = string.IsNullOrEmpty(ext) ? "EPUB" : ext;
+                }
                 if (b.Bookmarks == null) b.Bookmarks = new List<BookmarkEntry>();
                 if (b.FileHash == null) b.FileHash = string.Empty;
                 // Never silently delete a record (and its reading progress) just because the file moved.
@@ -273,7 +278,7 @@ namespace BunkoShelf
         {
             if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
             {
-                throw new FileNotFoundException("找不到 EPUB 文件", sourcePath);
+                throw new FileNotFoundException("找不到指定的书籍文件", sourcePath);
             }
 
             ImportPrep prep = new ImportPrep { SourcePath = sourcePath };
@@ -288,52 +293,57 @@ namespace BunkoShelf
                 knownHashes.Add(prep.Hash);
             }
 
-            ParsedEpub parsed = EpubParser.Parse(sourcePath, true);
-            string id = Guid.NewGuid().ToString("N").Substring(0, 12);
-
-            string targetEpubPath = sourcePath;
-            if (copyIntoLibrary && !Path.GetFullPath(sourcePath).StartsWith(LibraryDir, StringComparison.OrdinalIgnoreCase))
+            using (ParsedEpub parsed = BookImporter.Parse(sourcePath, true))
             {
-                string safeName = SanitizeFileName(Path.GetFileNameWithoutExtension(sourcePath));
-                if (string.IsNullOrEmpty(safeName)) safeName = "book";
-                targetEpubPath = Path.Combine(LibraryDir, string.Format("{0}_{1}.epub", safeName, id));
-                File.Copy(sourcePath, targetEpubPath, true);
+                string id = Guid.NewGuid().ToString("N").Substring(0, 12);
+                string fileExt = Path.GetExtension(sourcePath);
+                if (string.IsNullOrEmpty(fileExt)) fileExt = ".txt";
+
+                string targetPath = sourcePath;
+                if (copyIntoLibrary && !Path.GetFullPath(sourcePath).StartsWith(LibraryDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    string safeName = SanitizeFileName(Path.GetFileNameWithoutExtension(sourcePath));
+                    if (string.IsNullOrEmpty(safeName)) safeName = "book";
+                    targetPath = Path.Combine(LibraryDir, string.Format("{0}_{1}{2}", safeName, id, fileExt.ToLowerInvariant()));
+                    File.Copy(sourcePath, targetPath, true);
+                }
+
+                string coverPath = string.Empty;
+                if (parsed.CoverBytes != null && parsed.CoverBytes.Length > 0)
+                {
+                    string ext = EpubParser.SniffImageExtension(parsed.CoverBytes, parsed.CoverMediaType);
+                    coverPath = Path.Combine(CoversDir, id + ext);
+                    File.WriteAllBytes(coverPath, parsed.CoverBytes);
+                }
+
+                SpinePalette palette = EpubParser.ExtractSpinePalette(parsed.CoverBytes, parsed.Title);
+
+                int hash = Math.Abs((parsed.Title ?? id).GetHashCode());
+                double heightFactor = 0.94 + (hash % 10) * 0.01;
+                int spineStyle = hash % 3;
+
+                prep.Item = new BookItem
+                {
+                    Id = id,
+                    Format = string.IsNullOrEmpty(parsed.Format) ? fileExt.TrimStart('.').ToUpperInvariant() : parsed.Format,
+                    Title = parsed.Title,
+                    Author = parsed.Author,
+                    Publisher = parsed.Publisher,
+                    Description = parsed.Description,
+                    EpubPath = targetPath,
+                    CoverCachePath = coverPath,
+                    FileHash = prep.Hash,
+                    PageCount = parsed.EstimatedPages,
+                    CharCount = parsed.TotalChars,
+                    ChapterCount = Math.Max(1, parsed.Chapters.Count),
+                    SpineBgHex = palette.BgHex,
+                    SpineAccentHex = palette.AccentHex,
+                    SpineTextHex = palette.TextHex,
+                    SpineStyle = spineStyle,
+                    HeightFactor = heightFactor,
+                    AddedUtc = DateTime.UtcNow.ToString("o")
+                };
             }
-
-            string coverPath = string.Empty;
-            if (parsed.CoverBytes != null && parsed.CoverBytes.Length > 0)
-            {
-                string ext = EpubParser.SniffImageExtension(parsed.CoverBytes, parsed.CoverMediaType);
-                coverPath = Path.Combine(CoversDir, id + ext);
-                File.WriteAllBytes(coverPath, parsed.CoverBytes);
-            }
-
-            SpinePalette palette = EpubParser.ExtractSpinePalette(parsed.CoverBytes, parsed.Title);
-
-            int hash = Math.Abs((parsed.Title ?? id).GetHashCode());
-            double heightFactor = 0.94 + (hash % 10) * 0.01;
-            int spineStyle = hash % 3;
-
-            prep.Item = new BookItem
-            {
-                Id = id,
-                Title = parsed.Title,
-                Author = parsed.Author,
-                Publisher = parsed.Publisher,
-                Description = parsed.Description,
-                EpubPath = targetEpubPath,
-                CoverCachePath = coverPath,
-                FileHash = prep.Hash,
-                PageCount = parsed.EstimatedPages,
-                CharCount = parsed.TotalChars,
-                ChapterCount = Math.Max(1, parsed.Chapters.Count),
-                SpineBgHex = palette.BgHex,
-                SpineAccentHex = palette.AccentHex,
-                SpineTextHex = palette.TextHex,
-                SpineStyle = spineStyle,
-                HeightFactor = heightFactor,
-                AddedUtc = DateTime.UtcNow.ToString("o")
-            };
             return prep;
         }
 
@@ -448,18 +458,25 @@ namespace BunkoShelf
             SaveState();
         }
 
-        public void RelinkBook(BookItem book, string newEpubPath)
+        public void RelinkBook(BookItem book, string newBookPath)
         {
-            if (!File.Exists(newEpubPath)) throw new FileNotFoundException("找不到 EPUB 文件", newEpubPath);
-            EpubParser.Parse(newEpubPath, true); // validate
-            string target = newEpubPath;
-            if (!Path.GetFullPath(newEpubPath).StartsWith(LibraryDir, StringComparison.OrdinalIgnoreCase))
+            if (!File.Exists(newBookPath)) throw new FileNotFoundException("找不到指定的书籍文件", newBookPath);
+            string fmt;
+            using (ParsedEpub check = BookImporter.Parse(newBookPath, true))
             {
-                string safeName = SanitizeFileName(Path.GetFileNameWithoutExtension(newEpubPath));
-                target = Path.Combine(LibraryDir, string.Format("{0}_{1}.epub", string.IsNullOrEmpty(safeName) ? "book" : safeName, book.Id));
-                File.Copy(newEpubPath, target, true);
+                fmt = check.Format;
+            }
+            string fileExt = Path.GetExtension(newBookPath);
+            if (string.IsNullOrEmpty(fileExt)) fileExt = ".epub";
+            string target = newBookPath;
+            if (!Path.GetFullPath(newBookPath).StartsWith(LibraryDir, StringComparison.OrdinalIgnoreCase))
+            {
+                string safeName = SanitizeFileName(Path.GetFileNameWithoutExtension(newBookPath));
+                target = Path.Combine(LibraryDir, string.Format("{0}_{1}{2}", string.IsNullOrEmpty(safeName) ? "book" : safeName, book.Id, fileExt.ToLowerInvariant()));
+                File.Copy(newBookPath, target, true);
             }
             book.EpubPath = target;
+            book.Format = string.IsNullOrEmpty(fmt) ? fileExt.TrimStart('.').ToUpperInvariant() : fmt;
             book.FileHash = ComputeFileHash(target);
             book.IsMissing = false;
             BookResourceCache.EvictBook(book.Id);

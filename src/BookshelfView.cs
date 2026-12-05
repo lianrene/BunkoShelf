@@ -474,7 +474,7 @@ namespace BunkoShelf
             ContextMenu menu = new ContextMenu();
             if (book.IsMissing)
             {
-                MenuItem miRelink = new MenuItem { Header = "重新定位 EPUB 文件…" };
+                MenuItem miRelink = new MenuItem { Header = "重新定位电子书文件…" };
                 miRelink.Click += delegate { if (RelinkBookRequested != null) RelinkBookRequested(book); };
                 menu.Items.Add(miRelink);
             }
@@ -641,7 +641,7 @@ namespace BunkoShelf
             });
             sp.Children.Add(new TextBlock
             {
-                Text = "点击此处或拖入 .epub 轻小说文件上架",
+                Text = "点击此处或拖入 EPUB / TXT / PDF / MOBI / AZW3 / DOCX / MD / CBZ 等电子书上架",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
                 FontSize = 12.5,
                 Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk),
@@ -688,10 +688,15 @@ namespace BunkoShelf
                 : (book.ReadingProgress >= 0.995
                     ? "　·　已读完"
                     : (book.ReadingProgress > 0.005 ? string.Format("　·　已读 {0:P0}", book.ReadingProgress) : string.Empty));
+            string fmt = string.IsNullOrWhiteSpace(book.Format) ? "EPUB" : book.Format.ToUpperInvariant();
+            string pub = string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher;
+            string pubAndFmt = pub.IndexOf(fmt, StringComparison.OrdinalIgnoreCase) >= 0
+                ? pub
+                : string.Format("{0} · {1}", pub, fmt);
             _museumCaption.Text = string.Format("《{0}》　{1} 著　·　{2}　·　{3} 页 / {4:F1} mm{5}",
                 book.Title,
                 string.IsNullOrWhiteSpace(book.Author) ? "佚名" : book.Author,
-                string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher,
+                pubAndFmt,
                 book.PageCount,
                 book.ComputePhysicalThicknessMm(),
                 prog);

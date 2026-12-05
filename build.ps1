@@ -8,6 +8,7 @@ New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 $fw = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fw 'csc.exe'
 $wpf = Join-Path $fw 'WPF'
+$wm = 'C:\Windows\System32\WinMetadata'
 
 $outExe = Join-Path $distDir 'BunkoShelf.exe'
 $manifest = Join-Path $srcDir 'app.manifest'
@@ -32,7 +33,11 @@ $argsList = @(
     "/r:$fw\System.Xml.Linq.dll",
     "/r:$fw\System.IO.Compression.dll",
     "/r:$fw\System.IO.Compression.FileSystem.dll",
-    "/r:$fw\System.Web.Extensions.dll"
+    "/r:$fw\System.Web.Extensions.dll",
+    "/r:$fw\System.Runtime.dll",
+    "/r:$wm\Windows.Foundation.winmd",
+    "/r:$wm\Windows.Storage.winmd",
+    "/r:$wm\Windows.Data.winmd"
 ) + $sources
 
 Write-Host "Compiling BunkoShelf native Windows WPF executable..."

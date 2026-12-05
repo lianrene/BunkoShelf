@@ -1125,6 +1125,14 @@ namespace BunkoShelf
             }
             _spreadBaseIndex = AlignBasePage(startPage);
 
+            bool fixedLayout = _parsedEpub != null && _parsedEpub.IsFixedPageBook;
+            _layoutVerticalBtn.Content = fixedLayout ? "右翻 · 日漫" : "日系竖排";
+            _layoutHorizontalBtn.Content = fixedLayout ? "左翻 · 常规" : "现代横排";
+            _fontTrack.IsEnabled = !fixedLayout;
+            _fontTrack.Opacity = fixedLayout ? 0.38 : 1.0;
+            _sizeTrack.IsEnabled = !fixedLayout;
+            _sizeTrack.Opacity = fixedLayout ? 0.38 : 1.0;
+
             RefreshDrawerContent();
             RenderCurrentSpread();
             UpdateHeaderAndProgress();
@@ -1834,6 +1842,11 @@ namespace BunkoShelf
             ToggleAaPopover(false);
             ToggleToc(false);
             ToggleSearchPopover(true);
+            if (_parsedEpub != null && _parsedEpub.IsFixedPageBook)
+            {
+                _searchResultsHost.Children.Clear();
+                _searchCountLabel.Text = "固定版式文档（PDF / 漫画）暂不支持正文检索，请使用目录或进度条跳转";
+            }
         }
 
         private void ToggleSearchPopover(bool show)
@@ -1851,6 +1864,11 @@ namespace BunkoShelf
         private void RunBookSearch(string query)
         {
             _searchResultsHost.Children.Clear();
+            if (_parsedEpub != null && _parsedEpub.IsFixedPageBook)
+            {
+                _searchCountLabel.Text = "固定版式文档（PDF / 漫画）暂不支持正文检索，请使用目录或进度条跳转";
+                return;
+            }
             string q = (query ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(q) || _parsedEpub == null || _paginated == null)
             {
@@ -2001,7 +2019,7 @@ namespace BunkoShelf
         private void SaveLightboxImage()
         {
             if (_parsedEpub == null || string.IsNullOrEmpty(_lightboxImageKey)) return;
-            byte[] raw = EpubParser.ReadEntryBytesFromFile(_parsedEpub.FilePath, _lightboxImageKey);
+            byte[] raw = _parsedEpub.GetRawIllustrationBytes(_lightboxImageKey);
             if (raw == null || raw.Length == 0) return;
 
             string ext = EpubParser.SniffImageExtension(raw, null);

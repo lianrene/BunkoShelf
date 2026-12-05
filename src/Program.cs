@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -21,7 +22,7 @@ namespace BunkoShelf
             {
                 foreach (string a in args)
                 {
-                    if (!string.IsNullOrEmpty(a) && a.EndsWith(".epub", StringComparison.OrdinalIgnoreCase) && File.Exists(a))
+                    if (!string.IsNullOrEmpty(a) && BookImporter.IsSupportedFile(a) && File.Exists(a))
                     {
                         startupEpubs.Add(a);
                     }
@@ -41,7 +42,21 @@ namespace BunkoShelf
             }
 
             app.Run(win);
+
+            if (PdfBookParser.WasUsed)
+            {
+                // Workaround for known Windows.Data.Pdf.dll DLL_PROCESS_DETACH loader-lock hang
+                // in .NET Framework 4.8 STA apps. All windows are closed and library.json is already saved.
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
         }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
 
         public static void SaveVisualPng(Visual visual, int width, int height, string filePath)
         {

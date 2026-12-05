@@ -75,9 +75,17 @@ namespace BunkoShelf
         }
     }
 
-    public class ParsedEpub
+    public interface IFixedPageProvider : IDisposable
+    {
+        int PageCount { get; }
+        string GetPageTitle(int pageIndex);
+        BitmapSource RenderPage(int pageIndex, int targetPixelWidth);
+    }
+
+    public class ParsedEpub : IDisposable
     {
         public string FilePath { get; set; }
+        public string Format { get; set; }
         public string Title { get; set; }
         public string Author { get; set; }
         public string Publisher { get; set; }
@@ -91,6 +99,9 @@ namespace BunkoShelf
         public int TotalWords { get; set; }
         public int TotalIllustrations { get; set; }
         public int EstimatedPages { get; set; }
+        public bool IsFixedPageBook { get; set; }
+        public IFixedPageProvider FixedPageProvider { get; set; }
+        public Func<string, byte[]> RawImageLoader { get; set; }
 
         // Lazily decoded illustration LRU (images are no longer all loaded into memory at parse time)
         private readonly Dictionary<string, BitmapSource> _bitmapCache = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
@@ -99,6 +110,7 @@ namespace BunkoShelf
 
         public ParsedEpub()
         {
+            Format = "EPUB";
             Title = "未命名轻小说";
             Author = "佚名";
             Publisher = "轻文库";
@@ -107,6 +119,32 @@ namespace BunkoShelf
             Chapters = new List<ChapterData>();
             Images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             EstimatedPages = 120;
+        }
+
+        public byte[] GetRawIllustrationBytes(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            byte[] raw;
+            if (Images.TryGetValue(key, out raw) && raw != null && raw.Length > 0)
+            {
+                return raw;
+            }
+            if (RawImageLoader != null)
+            {
+                try
+                {
+                    raw = RawImageLoader(key);
+                    if (raw != null && raw.Length > 0) return raw;
+                }
+                catch
+                {
+                }
+            }
+            if (string.Equals(Format, "EPUB", StringComparison.OrdinalIgnoreCase))
+            {
+                try { return EpubParser.ReadEntryBytesFromFile(FilePath, key); } catch { }
+            }
+            return null;
         }
 
         public BitmapSource GetIllustration(string key)
@@ -120,19 +158,7 @@ namespace BunkoShelf
                 return bmp;
             }
 
-            byte[] raw;
-            if (!Images.TryGetValue(key, out raw) || raw == null)
-            {
-                try
-                {
-                    raw = EpubParser.ReadEntryBytesFromFile(FilePath, key);
-                }
-                catch
-                {
-                    raw = null;
-                }
-            }
-
+            byte[] raw = GetRawIllustrationBytes(key);
             bmp = raw != null ? BookTextureFactory.DecodeBitmapCapped(raw, 1800) : null;
             _bitmapCache[key] = bmp;
             _bitmapLru.AddFirst(key);
@@ -143,6 +169,15 @@ namespace BunkoShelf
                 _bitmapCache.Remove(last);
             }
             return bmp;
+        }
+
+        public void Dispose()
+        {
+            if (FixedPageProvider != null)
+            {
+                try { FixedPageProvider.Dispose(); } catch { }
+                FixedPageProvider = null;
+            }
         }
     }
 
@@ -171,6 +206,7 @@ namespace BunkoShelf
     public class BookItem
     {
         public string Id { get; set; }
+        public string Format { get; set; }
         public string Title { get; set; }
         public string Author { get; set; }
         public string Publisher { get; set; }
@@ -202,6 +238,7 @@ namespace BunkoShelf
         public BookItem()
         {
             Id = Guid.NewGuid().ToString("N");
+            Format = "EPUB";
             Title = "未命名轻小说";
             Author = "佚名";
             Publisher = "轻文库";
@@ -470,7 +507,7 @@ namespace BunkoShelf
                 }
 
                 string path = book.EpubPath;
-                task = Task.Factory.StartNew(delegate { return EpubParser.Parse(path, false); });
+                task = Task.Factory.StartNew(delegate { return BookImporter.Parse(path, false); });
                 ParseTasks[book.Id] = task;
                 ParseOrder.Remove(book.Id);
                 ParseOrder.Add(book.Id);
@@ -478,9 +515,30 @@ namespace BunkoShelf
                 {
                     string oldest = ParseOrder[0];
                     ParseOrder.RemoveAt(0);
-                    ParseTasks.Remove(oldest);
+                    Task<ParsedEpub> oldTask;
+                    if (ParseTasks.TryGetValue(oldest, out oldTask))
+                    {
+                        ParseTasks.Remove(oldest);
+                        DisposeTaskResult(oldTask);
+                    }
                 }
                 return task;
+            }
+        }
+
+        private static void DisposeTaskResult(Task<ParsedEpub> t)
+        {
+            if (t == null) return;
+            if (t.IsCompleted && !t.IsFaulted && !t.IsCanceled && t.Result != null)
+            {
+                t.Result.Dispose();
+            }
+            else
+            {
+                t.ContinueWith(delegate(Task<ParsedEpub> done)
+                {
+                    if (!done.IsFaulted && !done.IsCanceled && done.Result != null) done.Result.Dispose();
+                });
             }
         }
 
@@ -545,7 +603,12 @@ namespace BunkoShelf
             if (string.IsNullOrEmpty(bookId)) return;
             lock (Sync)
             {
-                ParseTasks.Remove(bookId);
+                Task<ParsedEpub> oldTask;
+                if (ParseTasks.TryGetValue(bookId, out oldTask))
+                {
+                    ParseTasks.Remove(bookId);
+                    DisposeTaskResult(oldTask);
+                }
                 ParseOrder.Remove(bookId);
             }
             FrontCoverCache.Remove(bookId + "|r");
@@ -559,6 +622,19 @@ namespace BunkoShelf
             FrontCoverCache.Remove(bookId + "|r");
             FrontCoverCache.Remove(bookId + "|l");
             BackCoverCache.Remove(bookId);
+        }
+
+        public static void DisposeAll()
+        {
+            lock (Sync)
+            {
+                foreach (Task<ParsedEpub> t in ParseTasks.Values)
+                {
+                    DisposeTaskResult(t);
+                }
+                ParseTasks.Clear();
+                ParseOrder.Clear();
+            }
         }
     }
 
