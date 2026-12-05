@@ -1,0 +1,132 @@
+# 轻书柜 · BunkoShelf
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square)](https://github.com/lianrene/BunkoShelf/releases)
+[![Framework](https://img.shields.io/badge/.NET%20Framework-4.x%20WPF-512BD4?style=flat-square)](#从源码编译)
+[![Dependencies](https://img.shields.io/badge/Dependencies-Zero-2E8B57?style=flat-square)](#技术亮点)
+[![License](https://img.shields.io/badge/License-MIT-A31F34?style=flat-square)](./LICENSE)
+
+**轻书柜（BunkoShelf）** 是一款专为轻小说与文库本打造的 **Windows 原生 3D EPUB 书架与阅读器**。  
+采用纯 C# 与 Windows 内置 .NET Framework 4.x WPF 编写，**零第三方依赖**，编译为单文件（约 240 KB），开箱即用。
+
+> A zero-dependency, native Windows WPF 3D EPUB bookshelf and Japanese bunkobon reader featuring tactile 3D book pull-out & curved page-turn physics, authentic vertical right-to-left typography with Ruby (furigana), and a single ~240 KB executable.
+
+![轻书柜 · 昼间素宣画廊](docs/screenshots/gallery-daylight.png)
+
+---
+
+## 核心特性
+
+### 1. 「无书柜」画廊书脊墙
+- **真实比例书脊**：根据每本书的实际字数与估算页数动态计算书脊厚度，从封面自动提取主色调并生成带腰封细节的文库本书脊。
+- **丝滑交互体验**：采用预烘焙径向接触阴影与冻结画刷（零每册实时模糊开销），大量藏书下仍保持流畅帧率；支持**自由拖拽重排**、实时检索与 5 种排序方式（手动排序 / 最近阅读 / 书名 / 最近添加 / 阅读进度）。
+- **双画廊氛围**：一键切换 **昼间 · 素宣画廊** 与 **静夜 · 墨石书斋**，支持 PerMonitorV2 高 DPI 显示。
+
+### 2. 3D 拟真取书与曲面翻页舞台
+- **无缝抽出鉴赏**：基于 WPF `Viewport3D` 与 22° 长焦透视相机，点击任意书脊即从原位抽出悬浮展示，右侧呈现无边框杂志风规格信息（页数、书脊纸厚、阅读进度与简介），支持在线编辑书目元数据、封面图片、书脊风格与配色。
+- **拟真翻页物理**：还原日系文库本 **右开（右開き）** 铰链翻盖，阅读翻页使用 28 段双面曲面网格与动态投射阴影，流畅呈现纸张弯曲与正反面透显效果。
+
+### 3. 地道文库本排版与阅读器
+- **日系竖排右开**：内置原生竖排分页引擎，支持竖排字形映射、角标点（`。，、`）、**纵中横**（两位数字与 `！？`）、长西文 90° 旋转、避头尾禁则及 **Ruby（振り仮名）注音**。
+- **现代横排两端对齐**：支持 **双页对开 / 单页专注** 自由切换，同样完整渲染 Ruby 注音。
+- **跨重排锚点定位**：调整字号、切换字体（宋体 / 黑体 / 楷体）、切换横竖排或缩放窗口时自动保位，不丢阅读进度。
+- **细节与工具**：随进度动态变化的左右叠纸厚度、全屏插画灯箱（LRU 懒解码）、目录抽屉、书签（`Ctrl+D`）、全文检索（`Ctrl+F`）、全屏模式（`F11`）及 3 款纸色主题（宣白 / 暖米 / 墨夜）。
+
+### 4. 单文件便携 & 容灾持久化
+- **零安装绿色运行**：全部藏书、封面缓存与阅读进度以相对路径保存在程序同级目录（`Library/`、`Covers/`、`library.json`），采用原子写入与 `.bak` 自动恢复机制；即使原文件移动也能温和提示重连，不误删进度。
+- **开箱示例书库**：首次启动自动生成 6 本不同厚度的标准 EPUB 3 轻小说演示文件，立刻体验书脊厚薄对比、插画灯箱与 3D 翻页。
+
+---
+
+## 界面预览
+
+| 3D 书籍抽出鉴赏 | 静夜 · 墨石书斋 |
+| :---: | :---: |
+| ![3D 鉴赏](docs/screenshots/book-inspect-3d.png) | ![静夜画廊](docs/screenshots/gallery-obsidian.png) |
+
+| 日系竖排文库阅读（含插画） | 28 段 3D 曲面翻页 |
+| :---: | :---: |
+| ![竖排阅读](docs/screenshots/reader-vertical-bunko.png) | ![3D 翻页](docs/screenshots/reader-pageflip-3d.png) |
+
+| 现代横排与排版设置面板（Aa） |
+| :---: |
+| ![横排与排版面板](docs/screenshots/reader-horizontal-typography.png) |
+
+---
+
+## 快速开始
+
+### 方式一：直接下载运行（推荐）
+1. 前往 [**Releases**](https://github.com/lianrene/BunkoShelf/releases) 下载最新版 `BunkoShelf.exe`。
+2. 放进任意文件夹双击运行即可（首次运行会自动生成 6 本演示文库本）。
+3. 点击右上角 **「+ 导入藏书」**，或直接将 `.epub` 文件拖入窗口（亦支持命令行传入 `.epub` 路径直接打开）。
+
+### 方式二：从源码编译
+无需安装 Visual Studio 或 .NET SDK，仅需 Windows 自带的 PowerShell 与 .NET Framework 4.x：
+
+```powershell
+git clone https://github.com/lianrene/BunkoShelf.git
+cd BunkoShelf
+.\build.ps1
+```
+
+编译完成后将生成 `dist\BunkoShelf.exe`（约 240 KB），直接运行即可：
+
+```powershell
+.\dist\BunkoShelf.exe
+```
+
+> **运行环境要求**：Windows 10 / 11（64 位，系统已预装 .NET Framework 4.x）。建议安装思源宋体 / 思源黑体（Noto Serif SC / Noto Sans SC）以获得最佳文库本排版观感。
+
+---
+
+## 快捷键一览
+
+| 场景 | 快捷键 | 功能 |
+| :--- | :--- | :--- |
+| 全局 | `F11` | 切换全屏模式 |
+| 书架 | `Ctrl + F` | 聚焦书架搜索框 |
+| 3D 鉴赏 | `Enter` / `Space` | 翻开阅读当前书籍 |
+| 3D 鉴赏 | `Esc` | 将书籍放回书架原位 |
+| 阅读器 | `Space` / `PgDn` / `↓` / 滚轮向下 | 翻至下一页（对开） |
+| 阅读器 | `PgUp` / `↑` / 滚轮向上 | 翻至上一页（对开） |
+| 阅读器 | `←` / `→` | 翻页（竖排右开模式自动反向适配） |
+| 阅读器 | `Ctrl + F` | 打开书内全文检索 |
+| 阅读器 | `Ctrl + D` | 添加 / 取消当前页书签 |
+| 阅读器 | `Esc` | 依次关闭插画灯箱 / 搜索 / 目录与设置面板 / 返回书架 |
+
+---
+
+## 项目结构
+
+```text
+BunkoShelf/
+├── build.ps1                     # 零依赖构建脚本（直接调用系统 csc.exe）
+├── src/
+│   ├── Program.cs                # 程序入口、命令行 .epub 打开与自动化截图钩子
+│   ├── MainWindow.cs             # 主窗口、无边框顶栏、3D 鉴赏编辑面板与流程调度
+│   ├── BookshelfView.cs          # 「无书柜」画廊书脊墙与拖拽排序
+│   ├── Book3DStage.cs            # WPF Viewport3D 舞台、取书动画与 28 段曲面翻页
+│   ├── ReaderView.cs             # 阅读器视图、叠纸边缘、目录/书签/搜索与插画灯箱
+│   ├── BookPaginator.cs          # 竖排右开 / 横排两端对齐排版引擎、禁则与 Ruby 注音
+│   ├── BookTextureFactory.cs     # 书脊/封面/腰封纹理与矢量应用图标生成
+│   ├── EpubParser.cs             # EPUB 2/3 解析器（OPF、NCX/NAV 目录、XHTML 与插画）
+│   ├── LibraryManager.cs         # 书库持久化（相对路径、原子写入与 .bak 恢复）
+│   ├── DemoBookGenerator.cs      # 内置 6 本标准 EPUB 3 演示轻小说生成器
+│   ├── Models.cs                 # 数据模型、设计 Token、Ruby 文本编码与工具类
+│   └── app.manifest              # Windows 10/11 兼容性与 PerMonitorV2 DPI 声明
+└── docs/
+    └── screenshots/              # 界面预览截图
+```
+
+---
+
+## 技术亮点
+
+- **零外部依赖**：仅引用 Windows 原生 WPF 与 .NET Framework 4.x 系统程序集（`PresentationCore`、`PresentationFramework`、`WindowsBase`、`System.IO.Compression` 等）。
+- **低内存与高性能**：3D 舞台复用阴影材质与曲面网格实现零逐帧堆分配；插画采用 LRU 缓存按需解码；书脊阴影采用冻结渐变画刷避免 WPF 软件光栅模糊卡顿。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源，欢迎 Star、Fork 与提交 Pull Request。

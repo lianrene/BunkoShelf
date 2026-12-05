@@ -1,0 +1,22 @@
+# Build outputs & runtime data
+dist/
+bin/
+obj/
+
+# Local backups & temporary verification captures
+_backup_*/
+*.bak
+*.log
+*.tmp
+
+# Visual Studio / Rider / VS Code user files
+.vs/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
