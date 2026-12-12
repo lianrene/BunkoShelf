@@ -8,6 +8,7 @@ _backup_*/
 *.bak
 *.log
 *.tmp
+*.mp4
 
 # Visual Studio / Rider / VS Code user files
 .vs/

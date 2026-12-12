@@ -392,7 +392,13 @@ namespace BunkoShelf
         private readonly StackedPageEdgeCanvas _stackedEdges;
         private readonly Border _bookSheetShadow;
         private readonly Border _bookSheetClip;
+        private readonly Grid _bookSheetHost;
         private readonly Grid _spreadGrid;
+        private readonly SilkRibbonElement _silkRibbon;
+        private readonly DogEarCornerElement _dogEarCorner;
+        private readonly DeskLightOverlayElement _deskLightOverlay;
+        private readonly OpticalLoupeOverlay _loupeOverlay;
+        private readonly StudyAudioEngine _audio;
         private readonly ColumnDefinition _leftCol;
         private readonly ColumnDefinition _rightCol;
         private readonly PageSurfaceElement _leftSurface;
@@ -418,9 +424,22 @@ namespace BunkoShelf
         private readonly TextBox _jumpPageBox;
         private readonly TextBlock _jumpHintLabel;
 
-        // Opaque 10px Aa Typography & Zoom Popover
+        // Opaque 10px Minimalist Aa Popover (3 Mood Presets + Core Controls + Collapsible Fine Tuning)
         private readonly Border _popoverBackdrop;
         private readonly Border _aaPopover;
+        private readonly Border _presetTrack;
+        private readonly Button _preset1Btn;
+        private readonly Button _preset2Btn;
+        private readonly Button _preset3Btn;
+        private readonly TextBlock _profileBadge;
+        private readonly StackPanel _fontSizeCoreHost;
+        private readonly Border _deskLightTrack;
+        private readonly Button[] _deskLightBtns;
+        private readonly Border _audioTrack;
+        private readonly Button[] _audioBtns;
+        private readonly Button _advancedToggleBtn;
+        private readonly StackPanel _advancedPanel;
+        private bool _advancedExpanded;
         private readonly Border _dirTrack;
         private readonly Button _layoutVerticalBtn;
         private readonly Button _layoutHorizontalBtn;
@@ -522,6 +541,21 @@ namespace BunkoShelf
         private readonly Border _helpBackdrop;
         private readonly Border _helpCard;
 
+        // Zero-Spoiler Term & Character Recall Popover (绝不剧透 · 已读回溯索引)
+        private readonly Border _recallBackdrop;
+        private readonly Border _recallPopover;
+        private readonly TextBox _recallBox;
+        private readonly Button _recallGoBtn;
+        private readonly Border _recallShieldBadge;
+        private readonly TextBlock _recallShieldLabel;
+        private readonly StackPanel _recallResultsHost;
+
+        // Full-Book Color Insert & Plates Gallery (全书彩插画廊, G)
+        private readonly Grid _galleryOverlay;
+        private readonly TextBlock _galleryTitle;
+        private readonly TextBlock _gallerySubtitle;
+        private readonly WrapPanel _galleryWrap;
+
         // Illustration Click-to-Zoom Lightbox (彩插灯箱)
         private readonly Grid _lightboxOverlay;
         private readonly Image _lightboxImage;
@@ -588,10 +622,20 @@ namespace BunkoShelf
         private readonly List<int> _navBackStack = new List<int>();
         private readonly List<int> _navForwardStack = new List<int>();
 
-        // Auto-turn & TTS active flags
+        // Auto-turn, TTS, Desk Light, Study Audio & Loupe state
         private bool _ttsSessionActive;
         private bool _autoTurnActive;
         private int _autoTurnSeconds;
+        private int _deskLightMode;
+        private int _ambientSoundMode;
+        private bool _loupeActive;
+        private bool _applyingBookProfile;
+        private ReaderTheme _globalTheme;
+        private double _globalFontSize;
+        private double _globalLineHeight;
+        private int _globalMarginLevel;
+        private bool _globalVertical;
+        private bool _globalDarkInvert;
 
         public event Action CloseRequested;
         public event Action<PageFlipRequest> PageFlipRequested;
@@ -600,6 +644,8 @@ namespace BunkoShelf
         public event Action<BookItem> BookmarksChanged;
         public event Action<BookItem> HighlightsChanged;
         public event Action<BookItem> ReadTimeUpdated;
+        public event Action<BookItem> BookProfileChanged;
+        public event Action<BookItem, HighlightEntry> PostcardRequested;
         public event Action<ReaderTheme, double, int, bool> SettingsChanged;
         public event Action<LibraryState> ExtendedSettingsChanged;
         public event Action FullscreenToggleRequested;
@@ -615,6 +661,8 @@ namespace BunkoShelf
             get
             {
                 return _lightboxOverlay.Visibility == Visibility.Visible
+                    || _galleryOverlay.Visibility == Visibility.Visible
+                    || _recallPopover.Visibility == Visibility.Visible
                     || _searchPopover.Visibility == Visibility.Visible
                     || _tocDrawer.Visibility == Visibility.Visible
                     || _aaPopover.Visibility == Visibility.Visible
@@ -639,11 +687,20 @@ namespace BunkoShelf
             _isVertical = true;
             _zoomScale = 1.0;
             _autoTurnSeconds = 12;
+            _deskLightMode = 0;
+            _ambientSoundMode = 0;
+            _globalTheme = _theme;
+            _globalFontSize = _fontSize;
+            _globalLineHeight = _lineHeightScale;
+            _globalMarginLevel = _marginLevel;
+            _globalVertical = _isVertical;
+            _globalDarkInvert = _darkInvertFixed;
 
             Visibility = Visibility.Collapsed;
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
+            _audio = new StudyAudioEngine();
             _tts = new NativeTtsEngine();
             _tts.UtteranceCompleted += OnTtsUtteranceCompleted;
 
@@ -926,10 +983,27 @@ namespace BunkoShelf
             Grid.SetColumn(_centerCrease, 0);
             _spreadGrid.Children.Add(_centerCrease);
 
-            _bookSheetClip.Child = _spreadGrid;
+            _bookSheetHost = new Grid { ClipToBounds = true };
+            _bookSheetHost.Children.Add(_spreadGrid);
+
+            // Physical woven silk ribbon draped in the center spine gutter
+            _silkRibbon = new SilkRibbonElement();
+            _bookSheetHost.Children.Add(_silkRibbon);
+
+            // Interactive 3D folded dog-ear corner bookmark on leading outer corner
+            _dogEarCorner = new DogEarCornerElement();
+            _dogEarCorner.FoldToggleRequested += delegate { ToggleCurrentBookmark(); };
+            _bookSheetHost.Children.Add(_dogEarCorner);
+
+            _bookSheetClip.Child = _bookSheetHost;
             _bookSheetShadow.Child = _bookSheetClip;
             _bookStackContainer.Children.Add(_bookSheetShadow);
             _bookAreaGrid.Children.Add(_bookStackContainer);
+
+            // Precision Optical Reading Loupe (L key) — inspects footnotes/scans at 2.25x without disturbing spread
+            _loupeOverlay = new OpticalLoupeOverlay(_spreadGrid);
+            _bookAreaGrid.Children.Add(_loupeOverlay);
+            _bookAreaGrid.MouseMove += OnBookAreaMouseMove;
 
             // Floating Quiet Scale / Status Pill (bottom-center of reading stage)
             _toastPill = new Border
@@ -1000,6 +1074,11 @@ namespace BunkoShelf
             Grid.SetRow(_bookAreaGrid, 1);
             Children.Add(_bookAreaGrid);
 
+            // Subtle architectural desk ambient lighting overlay (晨窗斜光 / 黄昏暖阳 / 雨夜台灯)
+            _deskLightOverlay = new DeskLightOverlayElement();
+            Grid.SetRowSpan(_deskLightOverlay, 3);
+            Children.Add(_deskLightOverlay);
+
             // 3. Auto-Hiding Hairline Bottom Scrubber + Clickable Jump-to-Page + Reading Stats
             _bottomBar = new Grid
             {
@@ -1048,7 +1127,7 @@ namespace BunkoShelf
             Grid.SetRow(_bottomBar, 2);
             Children.Add(_bottomBar);
 
-            // 4. Opaque 10px Aa Typography & Zoom Popover
+            // 4. Opaque 10px Minimalist Aa Popover (3 Mood Presets + Core Controls + Collapsible Fine Tuning)
             _popoverBackdrop = new Border { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
             _popoverBackdrop.MouseLeftButtonDown += delegate { ToggleAaPopover(false); };
             Grid.SetRowSpan(_popoverBackdrop, 3);
@@ -1056,12 +1135,12 @@ namespace BunkoShelf
 
             _aaPopover = new Border
             {
-                Width = 300,
+                Width = 304,
                 MaxHeight = 690,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 48, 144, 0),
-                Padding = new Thickness(15, 12, 15, 12),
+                Padding = new Thickness(15, 13, 15, 12),
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
                 Visibility = Visibility.Collapsed,
@@ -1074,36 +1153,42 @@ namespace BunkoShelf
             };
             StackPanel popStack = new StackPanel();
 
-            // Direction & Page Mode
-            popStack.Children.Add(MakeSectionCaption("版式方向"));
-            _dirTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 6, 0, 10) };
-            Grid dirGrid = MakeEqualGrid(2);
-            _layoutVerticalBtn = CreateTrackSegment("日系竖排", "Noto Serif SC");
-            _layoutVerticalBtn.Click += delegate { SetVerticalLayout(true); };
-            Grid.SetColumn(_layoutVerticalBtn, 0);
-            dirGrid.Children.Add(_layoutVerticalBtn);
-            _layoutHorizontalBtn = CreateTrackSegment("现代横排", "Segoe UI Variable Text, Noto Sans SC");
-            _layoutHorizontalBtn.Click += delegate { SetVerticalLayout(false); };
-            Grid.SetColumn(_layoutHorizontalBtn, 1);
-            dirGrid.Children.Add(_layoutHorizontalBtn);
-            _dirTrack.Child = dirGrid;
-            popStack.Children.Add(_dirTrack);
+            // 4a. 3 Curated Reading Mood Presets (replaces bloated multi-row controls!)
+            DockPanel presetHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _profileBadge = new TextBlock
+            {
+                Text = "一书一境",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 10.2,
+                Opacity = 0.65,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(_profileBadge, Dock.Right);
+            presetHdr.Children.Add(_profileBadge);
+            presetHdr.Children.Add(MakeSectionCaption("阅读意境"));
+            popStack.Children.Add(presetHdr);
 
-            popStack.Children.Add(MakeSectionCaption("页面排布"));
-            _pageModeTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 6, 0, 10) };
-            Grid pmGrid = MakeEqualGrid(2);
-            _dualPageBtn = CreateTrackSegment("双页对开", "Segoe UI Variable Text, Noto Sans SC");
-            _dualPageBtn.Click += delegate { SetSinglePageMode(false); };
-            Grid.SetColumn(_dualPageBtn, 0);
-            pmGrid.Children.Add(_dualPageBtn);
-            _singlePageBtn = CreateTrackSegment("单页专注", "Segoe UI Variable Text, Noto Sans SC");
-            _singlePageBtn.Click += delegate { SetSinglePageMode(true); };
-            Grid.SetColumn(_singlePageBtn, 1);
-            pmGrid.Children.Add(_singlePageBtn);
-            _pageModeTrack.Child = pmGrid;
-            popStack.Children.Add(_pageModeTrack);
+            _presetTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 0, 0, 11) };
+            Grid preGrid = MakeEqualGrid(3);
+            _preset1Btn = CreateTrackSegment("文库竖读", "Noto Serif SC");
+            _preset1Btn.FontSize = 11.4;
+            _preset1Btn.Click += delegate { ApplyReadingPreset(0); };
+            Grid.SetColumn(_preset1Btn, 0);
+            preGrid.Children.Add(_preset1Btn);
+            _preset2Btn = CreateTrackSegment("思辨精读", "Segoe UI Variable Text, Noto Sans SC");
+            _preset2Btn.FontSize = 11.4;
+            _preset2Btn.Click += delegate { ApplyReadingPreset(1); };
+            Grid.SetColumn(_preset2Btn, 1);
+            preGrid.Children.Add(_preset2Btn);
+            _preset3Btn = CreateTrackSegment("深夜静读", "Segoe UI Variable Text, Noto Sans SC");
+            _preset3Btn.FontSize = 11.4;
+            _preset3Btn.Click += delegate { ApplyReadingPreset(2); };
+            Grid.SetColumn(_preset3Btn, 2);
+            preGrid.Children.Add(_preset3Btn);
+            _presetTrack.Child = preGrid;
+            popStack.Children.Add(_presetTrack);
 
-            // 4 Washi Mineral Paper Swatches
+            // 4b. 4 Washi Mineral Paper Swatches
             popStack.Children.Add(MakeSectionCaption("阅读纸色"));
             StackPanel swatchRow = new StackPanel
             {
@@ -1128,10 +1213,9 @@ namespace BunkoShelf
             swatchRow.Children.Add(_swatchNightBtn);
             popStack.Children.Add(swatchRow);
 
-            // Reflowable Text Controls (Font Size 12-36, Line Spacing, Margins, Fonts + System Font, Weight, Script)
-            _reflowControlsHost = new StackPanel();
-
-            _reflowControlsHost.Children.Add(MakeSectionCaption("字号（Ctrl + 滚轮快捷缩放）"));
+            // 4c. Core Font Size Track (always visible on text books)
+            _fontSizeCoreHost = new StackPanel();
+            _fontSizeCoreHost.Children.Add(MakeSectionCaption("字号（Ctrl + 滚轮快捷缩放）"));
             _sizeTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 6, 0, 4) };
             Grid sizeGrid = new Grid();
             sizeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1156,7 +1240,7 @@ namespace BunkoShelf
             Grid.SetColumn(_fontIncBtn, 2);
             sizeGrid.Children.Add(_fontIncBtn);
             _sizeTrack.Child = sizeGrid;
-            _reflowControlsHost.Children.Add(_sizeTrack);
+            _fontSizeCoreHost.Children.Add(_sizeTrack);
 
             _fontSlider = new WashiSlider(12.0, 36.0, _fontSize) { Margin = new Thickness(2, 0, 2, 10) };
             _fontSlider.ValueChanged += delegate(double v)
@@ -1167,7 +1251,182 @@ namespace BunkoShelf
             {
                 SetFontSize(Math.Round(v * 2.0) / 2.0, true);
             };
-            _reflowControlsHost.Children.Add(_fontSlider);
+            _fontSizeCoreHost.Children.Add(_fontSlider);
+            popStack.Children.Add(_fontSizeCoreHost);
+
+            // 4d. Universal HD Page Zoom Section (primary on PDF/CBZ/scanned books, revealed under Expand on text books)
+            _zoomControlsHost = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            _zoomCaption = MakeSectionCaption("页面高清缩放（拖拽平移 · Ctrl+0 复原）");
+            _zoomControlsHost.Children.Add(_zoomCaption);
+            _zoomTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 6, 0, 4) };
+            Grid zGrid = new Grid();
+            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _zoomOutBtn = CreateTrackSegment("−", "Georgia");
+            _zoomOutBtn.Click += delegate { AdjustZoom(-0.20, true); };
+            Grid.SetColumn(_zoomOutBtn, 0);
+            zGrid.Children.Add(_zoomOutBtn);
+            _zoomPctLabel = new TextBlock
+            {
+                Text = "100%",
+                FontFamily = new FontFamily("Georgia, Segoe UI Variable Text"),
+                FontSize = 12.0,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_zoomPctLabel, 1);
+            zGrid.Children.Add(_zoomPctLabel);
+            _zoomInBtn = CreateTrackSegment("+", "Georgia");
+            _zoomInBtn.Click += delegate { AdjustZoom(0.20, true); };
+            Grid.SetColumn(_zoomInBtn, 2);
+            zGrid.Children.Add(_zoomInBtn);
+            _zoomTrack.Child = zGrid;
+            _zoomControlsHost.Children.Add(_zoomTrack);
+
+            _zoomSlider = new WashiSlider(0.80, 3.00, 1.0) { Margin = new Thickness(2, 0, 2, 6) };
+            _zoomSlider.ValueChanged += delegate(double v) { SetZoomScale(v, false); };
+            _zoomSlider.DragCompleted += delegate(double v) { SetZoomScale(v, true); };
+            _zoomControlsHost.Children.Add(_zoomSlider);
+
+            _zoomPresetTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 0, 0, 8) };
+            Grid zpGrid = MakeEqualGrid(3);
+            _zoomFitBtn = CreateTrackSegment("适合 100%", "Segoe UI Variable Text, Noto Sans SC");
+            _zoomFitBtn.Height = 25;
+            _zoomFitBtn.FontSize = 11;
+            _zoomFitBtn.Click += delegate { ResetZoomAndPan(true); };
+            Grid.SetColumn(_zoomFitBtn, 0);
+            zpGrid.Children.Add(_zoomFitBtn);
+            _zoom140Btn = CreateTrackSegment("放大 145%", "Segoe UI Variable Text, Noto Sans SC");
+            _zoom140Btn.Height = 25;
+            _zoom140Btn.FontSize = 11;
+            _zoom140Btn.Click += delegate { SetZoomScale(1.45, true); };
+            Grid.SetColumn(_zoom140Btn, 1);
+            zpGrid.Children.Add(_zoom140Btn);
+            _zoom200Btn = CreateTrackSegment("细节 200%", "Segoe UI Variable Text, Noto Sans SC");
+            _zoom200Btn.Height = 25;
+            _zoom200Btn.FontSize = 11;
+            _zoom200Btn.Click += delegate { SetZoomScale(2.00, true); };
+            Grid.SetColumn(_zoom200Btn, 2);
+            zpGrid.Children.Add(_zoom200Btn);
+            _zoomPresetTrack.Child = zpGrid;
+            _zoomControlsHost.Children.Add(_zoomPresetTrack);
+
+            _darkInvertRow = new Border { Margin = new Thickness(0, 2, 0, 0) };
+            StackPanel invStack = new StackPanel();
+            invStack.Children.Add(MakeSectionCaption("墨夜扫描/PDF 护眼反色"));
+            _darkInvertTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 5, 0, 0) };
+            Grid invGrid = MakeEqualGrid(2);
+            _darkInvertOnBtn = CreateTrackSegment("护眼反色", "Segoe UI Variable Text, Noto Sans SC");
+            _darkInvertOnBtn.Height = 25;
+            _darkInvertOnBtn.FontSize = 11.2;
+            _darkInvertOnBtn.Click += delegate { SetDarkInvertFixed(true); };
+            Grid.SetColumn(_darkInvertOnBtn, 0);
+            invGrid.Children.Add(_darkInvertOnBtn);
+            _darkInvertOffBtn = CreateTrackSegment("保持原图", "Segoe UI Variable Text, Noto Sans SC");
+            _darkInvertOffBtn.Height = 25;
+            _darkInvertOffBtn.FontSize = 11.2;
+            _darkInvertOffBtn.Click += delegate { SetDarkInvertFixed(false); };
+            Grid.SetColumn(_darkInvertOffBtn, 1);
+            invGrid.Children.Add(_darkInvertOffBtn);
+            _darkInvertTrack.Child = invGrid;
+            invStack.Children.Add(_darkInvertTrack);
+            _darkInvertRow.Child = invStack;
+            _zoomControlsHost.Children.Add(_darkInvertRow);
+            popStack.Children.Add(_zoomControlsHost);
+
+            // 4e. Desk Ambient Light & Study Audio Micro-Strips (Signature Tactile Craft)
+            popStack.Children.Add(MakeSectionCaption("案头光影"));
+            _deskLightTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 5, 0, 9) };
+            Grid dlGrid = MakeEqualGrid(4);
+            string[] lightNames = new[] { "无", "晨窗", "暖阳", "台灯" };
+            _deskLightBtns = new Button[4];
+            for (int li = 0; li < 4; li++)
+            {
+                int captured = li;
+                Button b = CreateTrackSegment(lightNames[li], "Segoe UI Variable Text, Noto Sans SC");
+                b.Height = 24;
+                b.FontSize = 11;
+                b.Click += delegate { SetDeskLightMode(captured); };
+                Grid.SetColumn(b, li);
+                dlGrid.Children.Add(b);
+                _deskLightBtns[li] = b;
+            }
+            _deskLightTrack.Child = dlGrid;
+            popStack.Children.Add(_deskLightTrack);
+
+            popStack.Children.Add(MakeSectionCaption("书斋声境（零依赖原生合成）"));
+            _audioTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 5, 0, 10) };
+            Grid auGrid = MakeEqualGrid(4);
+            string[] audioNames = new[] { "静音", "纸声", "细雨", "书斋" };
+            _audioBtns = new Button[4];
+            for (int ai = 0; ai < 4; ai++)
+            {
+                int captured = ai;
+                Button b = CreateTrackSegment(audioNames[ai], "Segoe UI Variable Text, Noto Sans SC");
+                b.Height = 24;
+                b.FontSize = 11;
+                b.Click += delegate { SetAmbientSoundMode(captured); };
+                Grid.SetColumn(b, ai);
+                auGrid.Children.Add(b);
+                _audioBtns[ai] = b;
+            }
+            _audioTrack.Child = auGrid;
+            popStack.Children.Add(_audioTrack);
+
+            // 4f. Collapsible Fine Typography Drawer ("展开排版精调 ▾")
+            _advancedToggleBtn = CreateGhostSquareButton(new TextBlock
+            {
+                Text = "展开排版精调 ▾",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 11.4,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            _advancedToggleBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _advancedToggleBtn.Height = 28;
+            _advancedToggleBtn.BorderThickness = new Thickness(1);
+            _advancedToggleBtn.Margin = new Thickness(0, 2, 0, 2);
+            _advancedToggleBtn.Click += delegate
+            {
+                _advancedExpanded = !_advancedExpanded;
+                AdaptAaPanelForBookType();
+                ApplyThemeColors();
+            };
+            popStack.Children.Add(_advancedToggleBtn);
+
+            _advancedPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
+
+            // Direction & Page Mode inside collapsible fine-tuning
+            _advancedPanel.Children.Add(MakeSectionCaption("版式方向"));
+            _dirTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 5, 0, 9) };
+            Grid dirGrid = MakeEqualGrid(2);
+            _layoutVerticalBtn = CreateTrackSegment("日系竖排", "Noto Serif SC");
+            _layoutVerticalBtn.Click += delegate { SetVerticalLayout(true); };
+            Grid.SetColumn(_layoutVerticalBtn, 0);
+            dirGrid.Children.Add(_layoutVerticalBtn);
+            _layoutHorizontalBtn = CreateTrackSegment("现代横排", "Segoe UI Variable Text, Noto Sans SC");
+            _layoutHorizontalBtn.Click += delegate { SetVerticalLayout(false); };
+            Grid.SetColumn(_layoutHorizontalBtn, 1);
+            dirGrid.Children.Add(_layoutHorizontalBtn);
+            _dirTrack.Child = dirGrid;
+            _advancedPanel.Children.Add(_dirTrack);
+
+            _advancedPanel.Children.Add(MakeSectionCaption("页面排布"));
+            _pageModeTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 5, 0, 9) };
+            Grid pmGrid = MakeEqualGrid(2);
+            _dualPageBtn = CreateTrackSegment("双页对开", "Segoe UI Variable Text, Noto Sans SC");
+            _dualPageBtn.Click += delegate { SetSinglePageMode(false); };
+            Grid.SetColumn(_dualPageBtn, 0);
+            pmGrid.Children.Add(_dualPageBtn);
+            _singlePageBtn = CreateTrackSegment("单页专注", "Segoe UI Variable Text, Noto Sans SC");
+            _singlePageBtn.Click += delegate { SetSinglePageMode(true); };
+            Grid.SetColumn(_singlePageBtn, 1);
+            pmGrid.Children.Add(_singlePageBtn);
+            _pageModeTrack.Child = pmGrid;
+            _advancedPanel.Children.Add(_pageModeTrack);
+
+            // Reflowable fine typography controls inside collapsible section
+            _reflowControlsHost = new StackPanel();
 
             // Line Spacing + Margins
             Grid spacingRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
@@ -1263,7 +1522,7 @@ namespace BunkoShelf
             _reflowControlsHost.Children.Add(_systemFontCombo);
 
             // Bold Weight + Simplified/Traditional Chinese
-            Grid extraRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            Grid extraRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
             extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
@@ -1317,90 +1576,8 @@ namespace BunkoShelf
             extraRow.Children.Add(scCol);
             _reflowControlsHost.Children.Add(extraRow);
 
-            popStack.Children.Add(_reflowControlsHost);
-
-            // Universal HD Page Zoom Section (always usable — primary control for PDF/CBZ/scanned EPUB!)
-            _zoomControlsHost = new StackPanel();
-            _zoomCaption = MakeSectionCaption("页面高清缩放（拖拽平移 · Ctrl+0 复原）");
-            _zoomControlsHost.Children.Add(_zoomCaption);
-            _zoomTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 6, 0, 4) };
-            Grid zGrid = new Grid();
-            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
-            zGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _zoomOutBtn = CreateTrackSegment("−", "Georgia");
-            _zoomOutBtn.Click += delegate { AdjustZoom(-0.20, true); };
-            Grid.SetColumn(_zoomOutBtn, 0);
-            zGrid.Children.Add(_zoomOutBtn);
-            _zoomPctLabel = new TextBlock
-            {
-                Text = "100%",
-                FontFamily = new FontFamily("Georgia, Segoe UI Variable Text"),
-                FontSize = 12.0,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(_zoomPctLabel, 1);
-            zGrid.Children.Add(_zoomPctLabel);
-            _zoomInBtn = CreateTrackSegment("+", "Georgia");
-            _zoomInBtn.Click += delegate { AdjustZoom(0.20, true); };
-            Grid.SetColumn(_zoomInBtn, 2);
-            zGrid.Children.Add(_zoomInBtn);
-            _zoomTrack.Child = zGrid;
-            _zoomControlsHost.Children.Add(_zoomTrack);
-
-            _zoomSlider = new WashiSlider(0.80, 3.00, 1.0) { Margin = new Thickness(2, 0, 2, 6) };
-            _zoomSlider.ValueChanged += delegate(double v) { SetZoomScale(v, false); };
-            _zoomSlider.DragCompleted += delegate(double v) { SetZoomScale(v, true); };
-            _zoomControlsHost.Children.Add(_zoomSlider);
-
-            _zoomPresetTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 0, 0, 8) };
-            Grid zpGrid = MakeEqualGrid(3);
-            _zoomFitBtn = CreateTrackSegment("适合 100%", "Segoe UI Variable Text, Noto Sans SC");
-            _zoomFitBtn.Height = 25;
-            _zoomFitBtn.FontSize = 11;
-            _zoomFitBtn.Click += delegate { ResetZoomAndPan(true); };
-            Grid.SetColumn(_zoomFitBtn, 0);
-            zpGrid.Children.Add(_zoomFitBtn);
-            _zoom140Btn = CreateTrackSegment("放大 145%", "Segoe UI Variable Text, Noto Sans SC");
-            _zoom140Btn.Height = 25;
-            _zoom140Btn.FontSize = 11;
-            _zoom140Btn.Click += delegate { SetZoomScale(1.45, true); };
-            Grid.SetColumn(_zoom140Btn, 1);
-            zpGrid.Children.Add(_zoom140Btn);
-            _zoom200Btn = CreateTrackSegment("细节 200%", "Segoe UI Variable Text, Noto Sans SC");
-            _zoom200Btn.Height = 25;
-            _zoom200Btn.FontSize = 11;
-            _zoom200Btn.Click += delegate { SetZoomScale(2.00, true); };
-            Grid.SetColumn(_zoom200Btn, 2);
-            zpGrid.Children.Add(_zoom200Btn);
-            _zoomPresetTrack.Child = zpGrid;
-            _zoomControlsHost.Children.Add(_zoomPresetTrack);
-
-            // Night-Mode Soft Inversion Toggle for PDF / Scanned Books
-            _darkInvertRow = new Border { Margin = new Thickness(0, 2, 0, 0) };
-            StackPanel invStack = new StackPanel();
-            invStack.Children.Add(MakeSectionCaption("墨夜扫描/PDF 护眼反色"));
-            _darkInvertTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Margin = new Thickness(0, 5, 0, 0) };
-            Grid invGrid = MakeEqualGrid(2);
-            _darkInvertOnBtn = CreateTrackSegment("护眼反色", "Segoe UI Variable Text, Noto Sans SC");
-            _darkInvertOnBtn.Height = 25;
-            _darkInvertOnBtn.FontSize = 11.2;
-            _darkInvertOnBtn.Click += delegate { SetDarkInvertFixed(true); };
-            Grid.SetColumn(_darkInvertOnBtn, 0);
-            invGrid.Children.Add(_darkInvertOnBtn);
-            _darkInvertOffBtn = CreateTrackSegment("保持原图", "Segoe UI Variable Text, Noto Sans SC");
-            _darkInvertOffBtn.Height = 25;
-            _darkInvertOffBtn.FontSize = 11.2;
-            _darkInvertOffBtn.Click += delegate { SetDarkInvertFixed(false); };
-            Grid.SetColumn(_darkInvertOffBtn, 1);
-            invGrid.Children.Add(_darkInvertOffBtn);
-            _darkInvertTrack.Child = invGrid;
-            invStack.Children.Add(_darkInvertTrack);
-            _darkInvertRow.Child = invStack;
-            _zoomControlsHost.Children.Add(_darkInvertRow);
-
-            popStack.Children.Add(_zoomControlsHost);
+            _advancedPanel.Children.Add(_reflowControlsHost);
+            popStack.Children.Add(_advancedPanel);
 
             aaScroll.Content = popStack;
             _aaPopover.Child = aaScroll;
@@ -1727,6 +1904,159 @@ namespace BunkoShelf
             Grid.SetRowSpan(_helpCard, 3);
             Children.Add(_helpCard);
 
+            // 10b. Zero-Spoiler Term & Character Recall Card (绝不剧透 · 已读回溯索引, Ctrl+Shift+R)
+            _recallBackdrop = new Border { Background = ColorUtil.FrozenBrush(Color.FromArgb(62, 16, 15, 14)), Visibility = Visibility.Collapsed };
+            _recallBackdrop.MouseLeftButtonDown += delegate { ToggleRecallPopover(false); };
+            Grid.SetRowSpan(_recallBackdrop, 3);
+            Children.Add(_recallBackdrop);
+
+            _recallPopover = new Border
+            {
+                Width = 420,
+                MaxHeight = 520,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(18, 16, 18, 16),
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed,
+                Effect = new DropShadowEffect { Color = Color.FromRgb(18, 16, 14), BlurRadius = 32, ShadowDepth = 10, Opacity = 0.22 }
+            };
+            DockPanel recDock = new DockPanel();
+            StackPanel recTop = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            DockPanel recTitleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+            Button recCloseBtn = CreateGhostSquareButton(new TextBlock { Text = "×", FontSize = 15 });
+            recCloseBtn.Padding = new Thickness(7, 1, 7, 1);
+            recCloseBtn.Click += delegate { ToggleRecallPopover(false); };
+            DockPanel.SetDock(recCloseBtn, Dock.Right);
+            recTitleRow.Children.Add(recCloseBtn);
+            recTitleRow.Children.Add(new TextBlock
+            {
+                Text = "绝不剧透 · 已读回溯索引",
+                FontFamily = new FontFamily("Noto Serif SC"),
+                FontSize = 15.2,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            recTop.Children.Add(recTitleRow);
+
+            Grid recInputRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            recInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            recInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _recallBox = new TextBox
+            {
+                Height = 32,
+                Padding = new Thickness(9, 5, 9, 5),
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 12.6,
+                BorderThickness = new Thickness(1),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _recallBox.KeyDown += delegate(object s, KeyEventArgs ke)
+            {
+                if (ke.Key == Key.Enter) { RunSpoilerSafeRecall(_recallBox.Text); ke.Handled = true; }
+                else if (ke.Key == Key.Escape) { ToggleRecallPopover(false); ke.Handled = true; }
+            };
+            _recallGoBtn = CreateTrackSegment("回溯", "Segoe UI Variable Text, Noto Sans SC");
+            _recallGoBtn.Width = 58;
+            _recallGoBtn.Height = 32;
+            _recallGoBtn.Margin = new Thickness(6, 0, 0, 0);
+            _recallGoBtn.Click += delegate { RunSpoilerSafeRecall(_recallBox.Text); };
+            Grid.SetColumn(_recallBox, 0);
+            Grid.SetColumn(_recallGoBtn, 1);
+            recInputRow.Children.Add(_recallBox);
+            recInputRow.Children.Add(_recallGoBtn);
+            recTop.Children.Add(recInputRow);
+
+            _recallShieldBadge = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 6, 10, 6),
+                BorderThickness = new Thickness(1)
+            };
+            _recallShieldLabel = new TextBlock
+            {
+                Text = "仅扫描当前阅读进度之前的内容，严格屏蔽后文未读剧透",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 11.2,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _recallShieldBadge.Child = _recallShieldLabel;
+            recTop.Children.Add(_recallShieldBadge);
+
+            DockPanel.SetDock(recTop, Dock.Top);
+            recDock.Children.Add(recTop);
+
+            ScrollViewer recScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = 330
+            };
+            _recallResultsHost = new StackPanel();
+            recScroll.Content = _recallResultsHost;
+            recDock.Children.Add(recScroll);
+            _recallPopover.Child = recDock;
+            Grid.SetRowSpan(_recallPopover, 3);
+            Children.Add(_recallPopover);
+
+            // 10c. Full-Book Color Insert & Plates Gallery (全书彩插画廊, G)
+            _galleryOverlay = new Grid
+            {
+                Visibility = Visibility.Collapsed,
+                Background = ColorUtil.FrozenBrush(Color.FromArgb(242, 22, 23, 26))
+            };
+            DockPanel galDock = new DockPanel { Margin = new Thickness(46, 56, 46, 28) };
+            DockPanel galTop = new DockPanel { Margin = new Thickness(0, 0, 0, 20) };
+            Button galCloseBtn = CreateGhostSquareButton(new TextBlock
+            {
+                Text = "关闭画廊  Esc",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 12,
+                Foreground = ColorUtil.FrozenBrush(Color.FromRgb(236, 232, 224))
+            });
+            galCloseBtn.BorderBrush = ColorUtil.FrozenBrush(Color.FromArgb(75, 236, 232, 224));
+            galCloseBtn.BorderThickness = new Thickness(1);
+            galCloseBtn.Padding = new Thickness(12, 5, 12, 5);
+            galCloseBtn.Click += delegate { CloseIllustrationGallery(); };
+            DockPanel.SetDock(galCloseBtn, Dock.Right);
+            galTop.Children.Add(galCloseBtn);
+
+            StackPanel galTitles = new StackPanel();
+            _galleryTitle = new TextBlock
+            {
+                Text = "全书彩插画廊",
+                FontFamily = new FontFamily("Noto Serif SC"),
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ColorUtil.FrozenBrush(Color.FromRgb(244, 241, 234))
+            };
+            _gallerySubtitle = new TextBlock
+            {
+                Text = "点击画幅跳转至所在页 · 右下按钮可高清灯箱放大",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 11.8,
+                Foreground = ColorUtil.FrozenBrush(Color.FromRgb(158, 154, 146)),
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            galTitles.Children.Add(_galleryTitle);
+            galTitles.Children.Add(_gallerySubtitle);
+            galTop.Children.Add(galTitles);
+            DockPanel.SetDock(galTop, Dock.Top);
+            galDock.Children.Add(galTop);
+
+            ScrollViewer galScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            _galleryWrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            galScroll.Content = _galleryWrap;
+            galDock.Children.Add(galScroll);
+            _galleryOverlay.Children.Add(galDock);
+            Grid.SetRowSpan(_galleryOverlay, 3);
+            Children.Add(_galleryOverlay);
+
             // 11. Illustration Click-to-Zoom Lightbox (彩插灯箱)
             _lightboxOverlay = new Grid
             {
@@ -1963,6 +2293,31 @@ namespace BunkoShelf
             noteBtn.Click += delegate { CreateHighlightFromSelection(0, true); };
             row.Children.Add(noteBtn);
 
+            Button cardBtn = CreateGhostSquareButton(new TextBlock { Text = "书摘卡", FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"), FontSize = 11.8 });
+            cardBtn.ToolTip = "生成实体和纸书摘明信片";
+            cardBtn.Padding = new Thickness(8, 4, 8, 4);
+            cardBtn.Click += delegate { CreatePostcardFromSelection(); };
+            row.Children.Add(cardBtn);
+
+            Button recallSelBtn = CreateGhostSquareButton(new TextBlock { Text = "回溯索引", FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"), FontSize = 11.8 });
+            recallSelBtn.ToolTip = "绝不剧透 · 仅检索当前进度之前的人物与术语提及 (Ctrl+Shift+R)";
+            recallSelBtn.Padding = new Thickness(8, 4, 8, 4);
+            recallSelBtn.Click += delegate
+            {
+                if (_hasSelection && _paginated != null)
+                {
+                    string txt = _paginated.ExtractTextRange(_selStart, _selEnd);
+                    ClearTextSelection();
+                    if (!string.IsNullOrWhiteSpace(txt))
+                    {
+                        txt = txt.Trim();
+                        if (txt.Length > 18) txt = txt.Substring(0, 18);
+                        OpenRecallCard(txt);
+                    }
+                }
+            };
+            row.Children.Add(recallSelBtn);
+
             Button searchSelBtn = CreateGhostSquareButton(new TextBlock { Text = "搜全书", FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"), FontSize = 11.8 });
             searchSelBtn.Padding = new Thickness(8, 4, 8, 4);
             searchSelBtn.Click += delegate
@@ -2006,7 +2361,9 @@ namespace BunkoShelf
                 { "Alt + ← / →", "返回跳转前原位 / 前进" },
                 { "Ctrl + G", "输入页码快速直达" },
                 { "Ctrl + F / Ctrl + D", "全书关键词检索 / 添加或取消书签" },
-                { "鼠标拖选文字 / Ctrl + C", "划词复制、赤陶/琥珀/苔藓划线与批注" },
+                { "鼠标拖选文字 / Ctrl + C", "划词复制、划线批注、书摘明信片与防剧透回溯" },
+                { "L / G", "光学放大镜透镜（扫描/脚注利器） / 全书彩插画廊" },
+                { "Ctrl + Shift + R / M", "绝不剧透已读回溯索引 / 切换书斋声境" },
                 { "F5 / A / F11", "语音听书朗读 / 自动翻页 / 全屏沉浸" },
                 { "Esc", "依次关闭浮层、取消缩放或返回书架" }
             };
@@ -2101,6 +2458,14 @@ namespace BunkoShelf
             _scriptMode = Math.Max(0, Math.Min(2, state.ChineseScriptMode));
             _darkInvertFixed = state.DarkInvertFixedPages;
             _isVertical = state.VerticalLayout;
+            _deskLightMode = Math.Max(0, Math.Min(3, state.DeskLightMode));
+            _ambientSoundMode = Math.Max(0, Math.Min(3, state.AmbientSoundMode));
+            _globalTheme = _theme;
+            _globalFontSize = _fontSize;
+            _globalLineHeight = _lineHeightScale;
+            _globalMarginLevel = _marginLevel;
+            _globalVertical = _isVertical;
+            _globalDarkInvert = _darkInvertFixed;
             _tts.SetRate(state.TtsRate);
 
             _updatingFontCombo = true;
@@ -2199,6 +2564,34 @@ namespace BunkoShelf
             _topBar.Opacity = 1.0;
             _bottomBar.Opacity = 1.0;
             _chromeDimmed = false;
+            _loupeActive = false;
+            _loupeOverlay.Visibility = Visibility.Collapsed;
+            _advancedExpanded = false;
+
+            // 「一书一境」Restore per-book independent reading profile if saved, otherwise apply smart defaults
+            _applyingBookProfile = true;
+            if (_bookItem != null && _bookItem.HasCustomProfile)
+            {
+                _isVertical = _bookItem.PrefVertical;
+                _preferSinglePage = _bookItem.PrefSinglePage;
+                _theme = (ReaderTheme)Math.Max(0, Math.Min(3, _bookItem.PrefThemeIndex));
+                _fontSize = Math.Max(12.0, Math.Min(36.0, _bookItem.PrefFontSize >= 12.0 ? _bookItem.PrefFontSize : _globalFontSize));
+                _lineHeightScale = Math.Max(1.4, Math.Min(2.4, _bookItem.PrefLineHeightScale >= 1.4 ? _bookItem.PrefLineHeightScale : _globalLineHeight));
+                _marginLevel = Math.Max(0, Math.Min(2, _bookItem.PrefMarginLevel));
+                _darkInvertFixed = _bookItem.PrefDarkInvert;
+            }
+            else
+            {
+                _theme = _globalTheme;
+                _fontSize = _globalFontSize;
+                _lineHeightScale = _globalLineHeight;
+                _marginLevel = _globalMarginLevel;
+                _darkInvertFixed = _globalDarkInvert;
+                _preferSinglePage = false;
+                // Fixed PDF / scanned Chinese academic books default cleanly to Left-to-Right
+                _isVertical = (epub != null && (epub.IsFixedPageBook || epub.IsImageDominantBook)) ? false : _globalVertical;
+            }
+            _applyingBookProfile = false;
 
             _zoomScale = (bookItem != null && bookItem.PreferredZoom >= 0.8 && bookItem.PreferredZoom <= 3.0) ? bookItem.PreferredZoom : 1.0;
             _panX = 0.0;
@@ -2248,12 +2641,25 @@ namespace BunkoShelf
         private void AdaptAaPanelForBookType()
         {
             bool imageBook = IsImageDominantActive;
-            _layoutVerticalBtn.Content = imageBook ? "右翻 · 日漫" : "日系竖排";
-            _layoutHorizontalBtn.Content = imageBook ? "左翻 · 常规" : "现代横排";
-            _reflowControlsHost.Visibility = imageBook ? Visibility.Collapsed : Visibility.Visible;
+            _preset1Btn.Content = imageBook ? "双页全览" : "文库竖读";
+            _preset2Btn.Content = imageBook ? "宽幅精读" : "思辨精读";
+            _preset3Btn.Content = imageBook ? "墨夜反色" : "深夜静读";
+            _profileBadge.Text = (_bookItem != null && _bookItem.HasCustomProfile) ? "一书一境 · 已记忆本书" : "一书一境";
+
+            _fontSizeCoreHost.Visibility = imageBook ? Visibility.Collapsed : Visibility.Visible;
+            _zoomControlsHost.Visibility = (imageBook || _advancedExpanded) ? Visibility.Visible : Visibility.Collapsed;
             _zoomCaption.Text = imageBook ? "高清页面缩放（Ctrl + 滚轮 · 拖拽平移）" : "页面画幅缩放（Ctrl + Shift + 滚轮）";
             _zoomPresetTrack.Visibility = imageBook ? Visibility.Visible : Visibility.Collapsed;
             _darkInvertRow.Visibility = imageBook ? Visibility.Visible : Visibility.Collapsed;
+
+            _advancedPanel.Visibility = _advancedExpanded ? Visibility.Visible : Visibility.Collapsed;
+            TextBlock advLbl = _advancedToggleBtn.Content as TextBlock;
+            if (advLbl != null) advLbl.Text = _advancedExpanded ? "收起排版精调 ▴" : "展开排版精调 ▾";
+
+            _layoutVerticalBtn.Content = imageBook ? "右翻 · 日漫" : "日系竖排";
+            _layoutHorizontalBtn.Content = imageBook ? "左翻 · 常规" : "现代横排";
+            _reflowControlsHost.Visibility = imageBook ? Visibility.Collapsed : Visibility.Visible;
+
             _fontSlider.SetRangeAndValue(12.0, 36.0, _fontSize);
             _zoomSlider.SetRangeAndValue(0.80, 3.00, _zoomScale);
         }
@@ -2263,6 +2669,7 @@ namespace BunkoShelf
             _idleTimer.Stop();
             _idleTimer.Start();
             _readClockTimer.Start();
+            if (_ambientSoundMode >= 2) _audio.SetMode(_ambientSoundMode);
         }
 
         public void NotifyClosed()
@@ -2272,10 +2679,14 @@ namespace BunkoShelf
             _zoomRedrawTimer.Stop();
             _toastTimer.Stop();
             _readClockTimer.Stop();
+            _audio.StopAmbient();
+            _silkRibbon.StopAnimation();
+            ToggleOpticalLoupe(false);
             StopTts();
             StopAutoTurn();
             ClearTextSelection();
             ClosePopovers();
+            CloseIllustrationGallery();
             CloseLightbox();
             _topBar.BeginAnimation(UIElement.OpacityProperty, null);
             _bottomBar.BeginAnimation(UIElement.OpacityProperty, null);
@@ -2287,6 +2698,8 @@ namespace BunkoShelf
         public void DisposeResources()
         {
             if (_tts != null) _tts.Dispose();
+            if (_audio != null) _audio.Dispose();
+            if (_silkRibbon != null) _silkRibbon.StopAnimation();
         }
 
         public Rect ComputeExactSpreadRect(Visual rootVisual)
@@ -2782,6 +3195,39 @@ namespace BunkoShelf
             }
         }
 
+        private void CreatePostcardFromSelection()
+        {
+            if (!_hasSelection || _paginated == null || _bookItem == null) return;
+            ReadingAnchor a = _selStart.CompareTo(_selEnd) <= 0 ? _selStart : _selEnd;
+            ReadingAnchor b = _selStart.CompareTo(_selEnd) <= 0 ? _selEnd : _selStart;
+            string quote = _paginated.ExtractTextRange(a, b);
+            if (string.IsNullOrWhiteSpace(quote)) { ClearTextSelection(); return; }
+
+            int endOff = (a.Chapter == b.Chapter && a.Block == b.Block)
+                ? b.Offset
+                : Math.Max(a.Offset, a.Offset + Math.Min(quote.Length, 180) - 1);
+            string chTitle = (a.Chapter >= 0 && a.Chapter < _parsedEpub.Chapters.Count)
+                ? _parsedEpub.Chapters[a.Chapter].Title
+                : string.Empty;
+
+            HighlightEntry entry = new HighlightEntry
+            {
+                ChapterIndex = a.Chapter,
+                BlockIndex = a.Block,
+                StartOffset = a.Offset,
+                EndOffset = endOff,
+                Quote = quote.Length > 260 ? quote.Substring(0, 260) + "…" : quote,
+                ColorIndex = 0,
+                ChapterTitle = chTitle
+            };
+            if (_bookItem.Highlights == null) _bookItem.Highlights = new List<HighlightEntry>();
+            _bookItem.Highlights.Insert(0, entry);
+            ClearTextSelection();
+            RenderCurrentSpread();
+            if (HighlightsChanged != null) HighlightsChanged(_bookItem);
+            if (PostcardRequested != null) PostcardRequested(_bookItem, entry);
+        }
+
         private void OpenNoteSheetForHighlight(HighlightEntry entry)
         {
             if (entry == null) return;
@@ -2931,6 +3377,9 @@ namespace BunkoShelf
             int nextBase = _spreadBaseIndex + PageStep;
             if (nextBase >= _paginated.Pages.Count) return;
 
+            _audio.PlayPageTurn();
+            _silkRibbon.Impulse(_isVertical ? 32.0 : -32.0);
+
             long now = DateTime.UtcNow.Ticks;
             double msSinceLast = (now - _lastFlipTicks) / 10000.0;
             _lastFlipTicks = now;
@@ -2991,6 +3440,9 @@ namespace BunkoShelf
             int prevBase = _spreadBaseIndex - PageStep;
             if (prevBase < 0) return;
 
+            _audio.PlayPageTurn();
+            _silkRibbon.Impulse(_isVertical ? -32.0 : 32.0);
+
             long now = DateTime.UtcNow.Ticks;
             double msSinceLast = (now - _lastFlipTicks) / 10000.0;
             _lastFlipTicks = now;
@@ -3050,6 +3502,18 @@ namespace BunkoShelf
                 return;
             }
 
+            if (_galleryOverlay.Visibility == Visibility.Visible)
+            {
+                if (e.Key == Key.Escape || e.Key == Key.G) { CloseIllustrationGallery(); e.Handled = true; }
+                return;
+            }
+
+            if (_recallPopover.Visibility == Visibility.Visible)
+            {
+                if (e.Key == Key.Escape) { ToggleRecallPopover(false); e.Handled = true; }
+                return;
+            }
+
             if (_noteSheet.Visibility == Visibility.Visible)
             {
                 if (e.Key == Key.Escape) { CloseNoteSheet(); e.Handled = true; }
@@ -3068,8 +3532,8 @@ namespace BunkoShelf
                 return;
             }
 
-            // Don't hijack typing inside search/TOC filter boxes
-            if (_searchBox.IsKeyboardFocused || _tocFilterBox.IsKeyboardFocused)
+            // Don't hijack typing inside search/recall/TOC filter boxes
+            if (_searchBox.IsKeyboardFocused || _tocFilterBox.IsKeyboardFocused || _recallBox.IsKeyboardFocused)
             {
                 if (e.Key == Key.Escape) { ClosePopovers(); e.Handled = true; }
                 return;
@@ -3077,10 +3541,12 @@ namespace BunkoShelf
 
             ModifierKeys mods = Keyboard.Modifiers;
             bool ctrl = (mods & ModifierKeys.Control) == ModifierKeys.Control;
+            bool shift = (mods & ModifierKeys.Shift) == ModifierKeys.Shift;
             bool alt = (mods & ModifierKeys.Alt) == ModifierKeys.Alt;
 
             if (ctrl)
             {
+                if (shift && e.Key == Key.R) { OpenRecallCard(string.Empty); e.Handled = true; return; }
                 if (e.Key == Key.F) { OpenSearchPanel(); e.Handled = true; return; }
                 if (e.Key == Key.D) { ToggleCurrentBookmark(); e.Handled = true; return; }
                 if (e.Key == Key.G) { ToggleJumpPopover(true); e.Handled = true; return; }
@@ -3149,8 +3615,35 @@ namespace BunkoShelf
                 e.Handled = true;
                 return;
             }
+            if (e.Key == Key.L && mods == ModifierKeys.None)
+            {
+                ToggleOpticalLoupe(!_loupeActive);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.G && mods == ModifierKeys.None)
+            {
+                OpenIllustrationGallery();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.M && mods == ModifierKeys.None)
+            {
+                SetAmbientSoundMode((_ambientSoundMode + 1) % 4);
+                string[] names = new[] { "书斋声境：静音", "书斋声境：翻页纸声", "书斋声境：细雨打窗", "书斋声境：深夜书斋" };
+                ShowQuietToast(names[_ambientSoundMode], false);
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.OemOpenBrackets) { JumpToPreviousChapter(); e.Handled = true; return; }
             if (e.Key == Key.OemCloseBrackets) { JumpToNextChapter(); e.Handled = true; return; }
+
+            if (_loupeActive && e.Key == Key.Escape)
+            {
+                ToggleOpticalLoupe(false);
+                e.Handled = true;
+                return;
+            }
 
             if (IsOverlayOpen && e.Key == Key.Escape)
             {
@@ -3203,6 +3696,16 @@ namespace BunkoShelf
         private void OnReaderMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (IsOverlayOpen) return;
+
+            if (_loupeActive)
+            {
+                _loupeOverlay.SetMagnification(_loupeOverlay.Magnification + (e.Delta > 0 ? 0.25 : -0.25));
+                Point ptArea = e.GetPosition(_bookAreaGrid);
+                Point ptSpread = e.GetPosition(_spreadGrid);
+                _loupeOverlay.UpdateAt(ptArea, ptSpread, _bookAreaGrid.ActualWidth, _bookAreaGrid.ActualHeight);
+                e.Handled = true;
+                return;
+            }
 
             ModifierKeys mods = Keyboard.Modifiers;
             bool ctrl = (mods & ModifierKeys.Control) == ModifierKeys.Control;
@@ -3527,6 +4030,12 @@ namespace BunkoShelf
 
             if (!IsImageDominantActive)
             {
+                addItem("绝不剧透 · 人物/术语回溯", "Ctrl+Shift+R", delegate { OpenRecallCard(string.Empty); });
+            }
+            addItem(_loupeActive ? "关闭光学放大镜透镜" : "开启光学放大镜透镜", "L", delegate { ToggleOpticalLoupe(!_loupeActive); });
+            addItem("全书彩插与画幅画廊", "G", delegate { OpenIllustrationGallery(); });
+            if (!IsImageDominantActive)
+            {
                 addItem(_ttsSessionActive ? "停止语音听书" : "语音听书朗读", "F5", delegate { ToggleTtsSession(); });
             }
             addItem(_autoTurnActive ? "停止自动翻页" : "开启自动翻页", "A", delegate { ToggleAutoTurn(); });
@@ -3751,6 +4260,8 @@ namespace BunkoShelf
                 ShowQuietToast("已添加书签", false);
             }
 
+            _audio.PlayDogEarCrease();
+            _silkRibbon.Impulse(24.0);
             UpdateBookmarkButtonVisual();
             if (_drawerTabIndex == 1) RefreshDrawerContent();
             if (BookmarksChanged != null) BookmarksChanged(_bookItem);
@@ -3776,6 +4287,8 @@ namespace BunkoShelf
             Color accent = night ? Color.FromRgb(200, 141, 98) : Color.FromRgb(158, 90, 60);
             _bookmarkIcon.Stroke = ColorUtil.FrozenBrush(active ? accent : ink);
             _bookmarkIcon.Fill = active ? ColorUtil.FrozenBrush(accent) : Brushes.Transparent;
+            _dogEarCorner.Update(active, _isVertical, _theme);
+            _silkRibbon.UpdateStyle(_theme, active, !_effectiveSinglePage);
         }
 
         private void RefreshDrawerContent()
@@ -4057,10 +4570,20 @@ namespace BunkoShelf
                 Grid.SetColumn(jumpBtn, 0);
                 rowGrid.Children.Add(jumpBtn);
 
+                StackPanel actBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+                Button cardBtn = CreateGhostSquareButton(new TextBlock { Text = "明信片", FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"), FontSize = 10.6, Foreground = ColorUtil.FrozenBrush(dotCols[ci]) });
+                cardBtn.ToolTip = "生成实体和纸书摘明信片";
+                cardBtn.Padding = new Thickness(5, 4, 5, 4);
+                cardBtn.Click += delegate
+                {
+                    ToggleToc(false);
+                    if (PostcardRequested != null) PostcardRequested(_bookItem, captured);
+                };
+                actBtns.Children.Add(cardBtn);
+
                 Button delBtn = CreateGhostSquareButton(new TextBlock { Text = "×", FontSize = 14, Foreground = ColorUtil.FrozenBrush(muted) });
                 delBtn.ToolTip = "删除划线";
-                delBtn.Padding = new Thickness(7, 4, 7, 4);
-                delBtn.VerticalAlignment = VerticalAlignment.Top;
+                delBtn.Padding = new Thickness(6, 4, 6, 4);
                 delBtn.Click += delegate
                 {
                     _bookItem.Highlights.Remove(captured);
@@ -4068,8 +4591,9 @@ namespace BunkoShelf
                     RefreshDrawerContent();
                     if (HighlightsChanged != null) HighlightsChanged(_bookItem);
                 };
-                Grid.SetColumn(delBtn, 1);
-                rowGrid.Children.Add(delBtn);
+                actBtns.Children.Add(delBtn);
+                Grid.SetColumn(actBtns, 1);
+                rowGrid.Children.Add(actBtns);
 
                 _tocItemsHost.Children.Add(rowGrid);
             }
@@ -4278,6 +4802,490 @@ namespace BunkoShelf
 
         #endregion
 
+        #region Signature Desk Craft (Presets, Per-Book Profile, Optical Loupe, Zero-Spoiler Recall, Color Insert Gallery)
+
+        public void JumpToAnchor(ReadingAnchor anchor)
+        {
+            if (_paginated == null) return;
+            JumpToPageCore(_paginated.FindPageForAnchor(anchor), false);
+        }
+
+        private void SaveCurrentBookProfile()
+        {
+            if (_bookItem == null || _applyingBookProfile) return;
+            _bookItem.HasCustomProfile = true;
+            _bookItem.PrefVertical = _isVertical;
+            _bookItem.PrefSinglePage = _preferSinglePage;
+            _bookItem.PrefThemeIndex = (int)_theme;
+            _bookItem.PrefFontSize = _fontSize;
+            _bookItem.PrefLineHeightScale = _lineHeightScale;
+            _bookItem.PrefMarginLevel = _marginLevel;
+            _bookItem.PrefDarkInvert = _darkInvertFixed;
+            _profileBadge.Text = "一书一境 · 已记忆本书";
+            if (BookProfileChanged != null) BookProfileChanged(_bookItem);
+        }
+
+        private void ApplyReadingPreset(int presetIdx)
+        {
+            if (_parsedEpub == null) return;
+            bool imageBook = IsImageDominantActive;
+            bool needRepaginate = false;
+
+            if (imageBook)
+            {
+                if (presetIdx == 0)
+                {
+                    // 双页全览
+                    if (_preferSinglePage) { _preferSinglePage = false; needRepaginate = true; }
+                    _theme = ReaderTheme.PaperWhite;
+                    ResetZoomAndPan(false);
+                    ShowQuietToast("双页全览", false);
+                }
+                else if (presetIdx == 1)
+                {
+                    // 宽幅精读
+                    if (!_preferSinglePage) { _preferSinglePage = true; needRepaginate = true; }
+                    _theme = ReaderTheme.WarmBunko;
+                    SetZoomScale(1.35, true);
+                    ShowQuietToast("宽幅精读 · 135%", true);
+                }
+                else
+                {
+                    // 墨夜反色
+                    _theme = ReaderTheme.QuietNight;
+                    _darkInvertFixed = true;
+                    ShowQuietToast("墨夜护眼反色", false);
+                }
+            }
+            else
+            {
+                if (presetIdx == 0)
+                {
+                    // 文库竖读
+                    _isVertical = true;
+                    _preferSinglePage = false;
+                    _theme = ReaderTheme.WarmBunko;
+                    _fontSize = 17.5;
+                    _lineHeightScale = 1.85;
+                    _marginLevel = 2;
+                    _fontIndex = 0;
+                    _customFontFamily = string.Empty;
+                    needRepaginate = true;
+                    ShowQuietToast("已切换：文库竖读", false);
+                }
+                else if (presetIdx == 1)
+                {
+                    // 思辨精读 (horizontal wide-margin serif for deep study & annotation)
+                    _isVertical = false;
+                    _preferSinglePage = false;
+                    _theme = ReaderTheme.PaperWhite;
+                    _fontSize = 19.0;
+                    _lineHeightScale = 2.05;
+                    _marginLevel = 1;
+                    _fontIndex = 0;
+                    _customFontFamily = string.Empty;
+                    needRepaginate = true;
+                    ShowQuietToast("已切换：思辨精读", false);
+                }
+                else
+                {
+                    // 深夜静读
+                    _theme = ReaderTheme.QuietNight;
+                    _deskLightMode = 3;
+                    _fontSize = Math.Max(18.5, _fontSize);
+                    _lineHeightScale = 1.95;
+                    needRepaginate = true;
+                    ShowQuietToast("已切换：深夜静读 · 台灯模式", false);
+                }
+            }
+
+            if (needRepaginate)
+            {
+                double w = ActualWidth > 100 ? ActualWidth : 1238.0;
+                double h = ActualHeight > 100 ? ActualHeight : 788.0;
+                _effectiveSinglePage = _preferSinglePage || w < 780.0;
+                double sw, sh;
+                ComputeTargetSpreadSize(w, h, _effectiveSinglePage, out sw, out sh);
+                RepaginateKeepingAnchor(sw, sh);
+            }
+            else
+            {
+                RenderCurrentSpread();
+            }
+
+            AdaptAaPanelForBookType();
+            ApplyThemeColors();
+            NotifySettingsChanged();
+        }
+
+        private void SetDeskLightMode(int mode)
+        {
+            _deskLightMode = Math.Max(0, Math.Min(3, mode));
+            _deskLightOverlay.Update(_deskLightMode, _theme);
+            ApplyThemeColors();
+            NotifySettingsChanged();
+        }
+
+        private void SetAmbientSoundMode(int mode)
+        {
+            _ambientSoundMode = Math.Max(0, Math.Min(3, mode));
+            _audio.SetMode(_ambientSoundMode);
+            if (_ambientSoundMode == 1) _audio.PlayPageTurn();
+            ApplyThemeColors();
+            NotifySettingsChanged();
+        }
+
+        private void ToggleOpticalLoupe(bool active)
+        {
+            _loupeActive = active;
+            _loupeOverlay.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (active)
+            {
+                ClosePopovers();
+                Point ptArea = Mouse.GetPosition(_bookAreaGrid);
+                Point ptSpread = Mouse.GetPosition(_spreadGrid);
+                if (ptArea.X <= 1 || ptArea.Y <= 1)
+                {
+                    ptArea = new Point(_bookAreaGrid.ActualWidth * 0.5, _bookAreaGrid.ActualHeight * 0.45);
+                    ptSpread = new Point(_spreadGrid.ActualWidth * 0.5, _spreadGrid.ActualHeight * 0.45);
+                }
+                _loupeOverlay.UpdateAt(ptArea, ptSpread, _bookAreaGrid.ActualWidth, _bookAreaGrid.ActualHeight);
+                ShowQuietToast("光学放大镜已开启 · 滚轮调倍 · L 关闭", false);
+            }
+        }
+
+        private void OnBookAreaMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_loupeActive) return;
+            _loupeOverlay.UpdateAt(e.GetPosition(_bookAreaGrid), e.GetPosition(_spreadGrid), _bookAreaGrid.ActualWidth, _bookAreaGrid.ActualHeight);
+        }
+
+        private ReadingAnchor GetCurrentSpreadEndAnchor()
+        {
+            if (_paginated == null || _paginated.Pages.Count == 0) return new ReadingAnchor(0, 0, 0);
+            int nextIdx = _spreadBaseIndex + PageStep;
+            if (nextIdx >= _paginated.Pages.Count)
+            {
+                return new ReadingAnchor(int.MaxValue, int.MaxValue, int.MaxValue);
+            }
+            ReadingAnchor nextStart = _paginated.GetAnchorForPage(nextIdx);
+            if (nextStart.Offset > 0) return new ReadingAnchor(nextStart.Chapter, nextStart.Block, nextStart.Offset - 1);
+            if (nextStart.Block > 0) return new ReadingAnchor(nextStart.Chapter, nextStart.Block - 1, int.MaxValue);
+            if (nextStart.Chapter > 0) return new ReadingAnchor(nextStart.Chapter - 1, int.MaxValue, int.MaxValue);
+            return new ReadingAnchor(0, 0, 0);
+        }
+
+        public void OpenRecallCard(string initialQuery)
+        {
+            ClosePopovers();
+            ToggleRecallPopover(true);
+            if (!string.IsNullOrWhiteSpace(initialQuery))
+            {
+                _recallBox.Text = initialQuery.Trim();
+                RunSpoilerSafeRecall(initialQuery.Trim());
+            }
+            else if (_parsedEpub != null && _parsedEpub.IsImageDominantBook)
+            {
+                _recallResultsHost.Children.Clear();
+                _recallShieldLabel.Text = "扫描/PDF 固定版式不含可索引文本层，可在目录中按关键词检索章节。";
+            }
+        }
+
+        private void ToggleRecallPopover(bool show)
+        {
+            if (show) { WakeChrome(); ApplyThemeColors(); }
+            _recallBackdrop.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            _recallPopover.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show)
+            {
+                _recallBox.Focus();
+                _recallBox.SelectAll();
+            }
+        }
+
+        private void RunSpoilerSafeRecall(string query)
+        {
+            _recallResultsHost.Children.Clear();
+            string q = (query ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(q) || _parsedEpub == null || _paginated == null)
+            {
+                _recallShieldLabel.Text = "输入人物名、地名或专业术语后按回车，严格屏蔽当前页之后的未读剧透";
+                return;
+            }
+            if (_parsedEpub.IsImageDominantBook)
+            {
+                _recallShieldLabel.Text = "扫描/PDF 固定版式不含可索引文本层。";
+                return;
+            }
+
+            ReadingAnchor limit = GetCurrentSpreadEndAnchor();
+            RecallReport rep = SpoilerSafeRecallEngine.Build(_parsedEpub, q, limit, _scriptMode, 45);
+
+            bool night = _theme == ReaderTheme.QuietNight;
+            Color ink = night ? Color.FromRgb(214, 211, 203) : Color.FromRgb(35, 33, 30);
+            Color muted = night ? Color.FromRgb(138, 141, 150) : Color.FromRgb(122, 116, 107);
+            Color accent = night ? Color.FromRgb(200, 141, 98) : Color.FromRgb(158, 90, 60);
+            Color cardBg = night ? Color.FromRgb(40, 43, 50) : Color.FromRgb(245, 241, 234);
+            Color hairline = night ? Color.FromRgb(54, 58, 66) : Color.FromRgb(220, 214, 204);
+
+            if (rep.BlockedFutureCount > 0)
+            {
+                _recallShieldLabel.Text = string.Format("防剧透屏障已锁定 · 已读区间命中 {0} 处 · 已屏蔽后文 {1} 处未读剧透", rep.ReadHitsCount, rep.BlockedFutureCount);
+            }
+            else
+            {
+                _recallShieldLabel.Text = string.Format("防剧透屏障已锁定 · 已读区间命中 {0} 处 · 后文暂无未读提及", rep.ReadHitsCount);
+            }
+
+            if (rep.Occurrences.Count == 0)
+            {
+                _recallResultsHost.Children.Add(new TextBlock
+                {
+                    Text = rep.BlockedFutureCount > 0
+                        ? string.Format("「{0}」在当前进度之前尚未登场（已为你拦截后文 {1} 处剧透）。", q, rep.BlockedFutureCount)
+                        : string.Format("当前已读进度中未出现「{0}」。", q),
+                    FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                    FontSize = 12.2,
+                    Foreground = ColorUtil.FrozenBrush(muted),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 20,
+                    Margin = new Thickness(6, 16, 6, 0)
+                });
+                return;
+            }
+
+            foreach (RecallOccurrence occ in rep.Occurrences)
+            {
+                RecallOccurrence captured = occ;
+                Border card = new Border
+                {
+                    Background = ColorUtil.FrozenBrush(cardBg),
+                    BorderBrush = ColorUtil.FrozenBrush(occ.IsFirstAppearance ? accent : hairline),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 0, 0, 7),
+                    Cursor = Cursors.Hand
+                };
+                StackPanel sp = new StackPanel();
+                DockPanel head = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                if (occ.IsFirstAppearance)
+                {
+                    Border tag = new Border
+                    {
+                        Background = ColorUtil.FrozenBrush(accent),
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Margin = new Thickness(0, 0, 7, 0)
+                    };
+                    tag.Child = new TextBlock { Text = "首次登场", FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"), FontSize = 10, Foreground = Brushes.White };
+                    DockPanel.SetDock(tag, Dock.Left);
+                    head.Children.Add(tag);
+                }
+                head.Children.Add(new TextBlock
+                {
+                    Text = occ.ChapterTitle,
+                    FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                    FontSize = 10.8,
+                    Foreground = ColorUtil.FrozenBrush(occ.IsFirstAppearance ? accent : muted),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                sp.Children.Add(head);
+                sp.Children.Add(new TextBlock
+                {
+                    Text = occ.Snippet,
+                    FontFamily = new FontFamily("Noto Serif SC, STSong"),
+                    FontSize = 12.4,
+                    Foreground = ColorUtil.FrozenBrush(ink),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 20
+                });
+                card.Child = sp;
+                card.MouseLeftButtonUp += delegate
+                {
+                    JumpToPage(_paginated.FindPageForAnchor(new ReadingAnchor(captured.ChapterIndex, captured.BlockIndex, captured.CharOffset)));
+                    ToggleRecallPopover(false);
+                };
+                _recallResultsHost.Children.Add(card);
+            }
+        }
+
+        public void OpenIllustrationGallery()
+        {
+            if (_parsedEpub == null || _paginated == null) return;
+            ClosePopovers();
+            ToggleOpticalLoupe(false);
+            _galleryWrap.Children.Clear();
+            _galleryTitle.Text = string.Format("《{0}》全书彩插与画幅画廊", _bookItem != null ? _bookItem.Title : _parsedEpub.Title);
+
+            int plateCount = 0;
+            if (_parsedEpub.IsFixedPageBook && _parsedEpub.FixedPageProvider != null)
+            {
+                int total = _parsedEpub.FixedPageProvider.PageCount;
+                int limit = Math.Min(total, 36);
+                int stride = Math.Max(1, total / Math.Max(1, limit));
+                for (int p = 0; p < total && plateCount < 36; p += stride)
+                {
+                    int capturedP = p;
+                    BitmapSource bmp = _parsedEpub.FixedPageProvider.RenderPage(p, 360);
+                    if (bmp == null) continue;
+                    string label = string.Format("第 {0} 页", p + 1);
+                    AddGalleryCard(bmp, label, null, delegate { CloseIllustrationGallery(); JumpToPage(capturedP); });
+                    plateCount++;
+                }
+                _gallerySubtitle.Text = string.Format("固定版式画幅预览（抽样 {0} / 共 {1} 页）· 点击直达该页", plateCount, total);
+            }
+            else
+            {
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int c = 0; c < _parsedEpub.Chapters.Count; c++)
+                {
+                    ChapterData ch = _parsedEpub.Chapters[c];
+                    for (int b = 0; b < ch.Blocks.Count; b++)
+                    {
+                        ContentBlock blk = ch.Blocks[b];
+                        if (blk.Type != ContentBlockType.Illustration || string.IsNullOrEmpty(blk.ImageKey)) continue;
+                        if (seen.Contains(blk.ImageKey)) continue;
+                        seen.Add(blk.ImageKey);
+                        BitmapSource thumb = _parsedEpub.GetIllustration(blk.ImageKey, 460);
+                        if (thumb == null) continue;
+                        int capC = c;
+                        int capB = b;
+                        string capKey = blk.ImageKey;
+                        string capTitle = string.IsNullOrEmpty(ch.Title) ? string.Format("插画 {0}", plateCount + 1) : ch.Title;
+                        AddGalleryCard(thumb, capTitle, capKey, delegate
+                        {
+                            CloseIllustrationGallery();
+                            JumpToPage(_paginated.FindPageForAnchor(new ReadingAnchor(capC, capB, 0)));
+                        });
+                        plateCount++;
+                        if (plateCount >= 48) break;
+                    }
+                    if (plateCount >= 48) break;
+                }
+                _gallerySubtitle.Text = plateCount > 0
+                    ? string.Format("共收录 {0} 幅彩插 · 点击画幅直达正文，点击右下按钮高清灯箱端详", plateCount)
+                    : "本书正文暂未收录独立插画";
+            }
+
+            if (plateCount == 0)
+            {
+                _galleryWrap.Children.Add(new TextBlock
+                {
+                    Text = "本书正文为纯文字排本，未包含内页插画。",
+                    FontFamily = new FontFamily("Noto Serif SC, STSong"),
+                    FontSize = 14,
+                    Foreground = ColorUtil.FrozenBrush(Color.FromRgb(166, 160, 150)),
+                    Margin = new Thickness(4, 32, 0, 0)
+                });
+            }
+
+            _galleryOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void AddGalleryCard(BitmapSource thumb, string caption, string lightboxKey, Action onJump)
+        {
+            Border card = new Border
+            {
+                Width = 216,
+                Margin = new Thickness(0, 0, 18, 18),
+                Padding = new Thickness(10, 10, 10, 9),
+                CornerRadius = new CornerRadius(8),
+                Background = ColorUtil.FrozenBrush(Color.FromRgb(32, 34, 40)),
+                BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(56, 60, 70)),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+            StackPanel sp = new StackPanel();
+            Border frame = new Border
+            {
+                Height = 248,
+                CornerRadius = new CornerRadius(4),
+                Background = ColorUtil.FrozenBrush(Color.FromRgb(22, 23, 27)),
+                ClipToBounds = true
+            };
+            Image img = new Image { Source = thumb, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            frame.Child = img;
+            sp.Children.Add(frame);
+
+            DockPanel footer = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            if (!string.IsNullOrEmpty(lightboxKey))
+            {
+                Button lbBtn = CreateGhostSquareButton(new TextBlock
+                {
+                    Text = "灯箱",
+                    FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                    FontSize = 10.6,
+                    Foreground = ColorUtil.FrozenBrush(Color.FromRgb(200, 141, 98))
+                });
+                lbBtn.Padding = new Thickness(6, 2, 6, 2);
+                lbBtn.Click += delegate(object s, RoutedEventArgs e)
+                {
+                    e.Handled = true;
+                    OpenLightbox(lightboxKey);
+                };
+                DockPanel.SetDock(lbBtn, Dock.Right);
+                footer.Children.Add(lbBtn);
+            }
+            footer.Children.Add(new TextBlock
+            {
+                Text = caption,
+                FontFamily = new FontFamily("Noto Serif SC, STSong"),
+                FontSize = 11.8,
+                Foreground = ColorUtil.FrozenBrush(Color.FromRgb(224, 220, 212)),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            sp.Children.Add(footer);
+            card.Child = sp;
+            card.MouseLeftButtonUp += delegate { onJump(); };
+            _galleryWrap.Children.Add(card);
+        }
+
+        private void CloseIllustrationGallery()
+        {
+            _galleryOverlay.Visibility = Visibility.Collapsed;
+            _galleryWrap.Children.Clear();
+        }
+
+        public void ShowRecallForCheck(string query)
+        {
+            if (query == null) { ToggleRecallPopover(false); return; }
+            OpenRecallCard(query);
+        }
+
+        public void ShowGalleryForCheck(bool show)
+        {
+            if (show) OpenIllustrationGallery(); else CloseIllustrationGallery();
+        }
+
+        public void SetLoupeForCheck(bool active)
+        {
+            ToggleOpticalLoupe(active);
+            if (active)
+            {
+                // Position directly over the left page's serif typography & amber highlight for clear magnification demo
+                Point spreadPt = new Point(_spreadGrid.ActualWidth * 0.28, _spreadGrid.ActualHeight * 0.42);
+                Point areaPt = _spreadGrid.TranslatePoint(spreadPt, _bookAreaGrid);
+                _loupeOverlay.UpdateAt(areaPt, spreadPt, _bookAreaGrid.ActualWidth, _bookAreaGrid.ActualHeight);
+            }
+        }
+
+        public void SetDeskLightForCheck(int mode)
+        {
+            SetDeskLightMode(mode);
+        }
+
+        public void EnsureBookmarkFoldedForCheck()
+        {
+            if (FindBookmarkOnCurrentSpread() == null) ToggleCurrentBookmark();
+            _toastPill.Visibility = Visibility.Collapsed;
+        }
+
+        #endregion
+
         #region Typography & Settings Controls
 
         public void SetVerticalLayout(bool vertical)
@@ -4300,6 +5308,7 @@ namespace BunkoShelf
             ComputeTargetSpreadSize(w, h, _effectiveSinglePage, out sw, out sh);
             ApplyThemeColors();
             RepaginateKeepingAnchor(sw, sh);
+            SaveCurrentBookProfile();
         }
 
         public void SetFontSize(double nextSize, bool showToast)
@@ -4391,6 +5400,14 @@ namespace BunkoShelf
 
         private void NotifySettingsChanged()
         {
+            SaveCurrentBookProfile();
+            _globalTheme = _theme;
+            _globalFontSize = _fontSize;
+            _globalLineHeight = _lineHeightScale;
+            _globalMarginLevel = _marginLevel;
+            _globalVertical = _isVertical;
+            _globalDarkInvert = _darkInvertFixed;
+
             if (SettingsChanged != null) SettingsChanged(_theme, _fontSize, _fontIndex, _isVertical);
             if (ExtendedSettingsChanged != null)
             {
@@ -4405,6 +5422,8 @@ namespace BunkoShelf
                     ReaderCustomFontFamily = _customFontFamily,
                     ChineseScriptMode = _scriptMode,
                     DarkInvertFixedPages = _darkInvertFixed,
+                    DeskLightMode = _deskLightMode,
+                    AmbientSoundMode = _ambientSoundMode,
                     TtsRate = _tts.Rate,
                     VerticalLayout = _isVertical
                 });
@@ -4441,6 +5460,7 @@ namespace BunkoShelf
             ToggleToc(false);
             ToggleAaPopover(false);
             ToggleSearchPopover(false);
+            ToggleRecallPopover(false);
             ToggleMorePopover(false);
             ToggleJumpPopover(false);
             ToggleHelpCard(false);
@@ -4491,13 +5511,20 @@ namespace BunkoShelf
             _zoomSlider.UpdateStyle(night ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(42, 122, 116, 107), accent, accent);
 
             // Style opaque popovers & sheets
-            Border[] panels = new Border[] { _aaPopover, _morePopover, _tocDrawer, _searchPopover, _jumpPopover, _noteSheet, _helpCard, _selectionBar, _toastPill, _assistBar };
+            Border[] panels = new Border[] { _aaPopover, _morePopover, _tocDrawer, _searchPopover, _recallPopover, _jumpPopover, _noteSheet, _helpCard, _selectionBar, _toastPill, _assistBar };
             foreach (Border p in panels)
             {
                 p.Background = ColorUtil.FrozenBrush(surface);
                 p.BorderBrush = ColorUtil.FrozenBrush(hairline);
                 System.Windows.Documents.TextElement.SetForeground(p, ColorUtil.FrozenBrush(ink));
             }
+            _deskLightOverlay.Update(_deskLightMode, _theme);
+            _profileBadge.Foreground = ColorUtil.FrozenBrush(accent);
+            _advancedToggleBtn.BorderBrush = ColorUtil.FrozenBrush(hairline);
+            _advancedToggleBtn.Foreground = ColorUtil.FrozenBrush(muted);
+            _recallShieldBadge.Background = ColorUtil.FrozenBrush(night ? Color.FromArgb(40, 200, 141, 98) : Color.FromArgb(24, 158, 90, 60));
+            _recallShieldBadge.BorderBrush = ColorUtil.FrozenBrush(night ? Color.FromArgb(88, 200, 141, 98) : Color.FromArgb(72, 158, 90, 60));
+            _recallShieldLabel.Foreground = ColorUtil.FrozenBrush(accent);
             _toastLabel.Foreground = ColorUtil.FrozenBrush(ink);
             TextBlock resetTb = _toastResetBtn.Tag as TextBlock;
             if (resetTb != null) resetTb.Foreground = ColorUtil.FrozenBrush(accent);
@@ -4507,7 +5534,7 @@ namespace BunkoShelf
             _exportNotesBtn.Foreground = ColorUtil.FrozenBrush(ink);
 
             Color boxBg = night ? Color.FromRgb(26, 28, 32) : Colors.White;
-            TextBox[] boxes = new TextBox[] { _searchBox, _tocFilterBox, _jumpPageBox, _noteInputBox };
+            TextBox[] boxes = new TextBox[] { _searchBox, _recallBox, _tocFilterBox, _jumpPageBox, _noteInputBox };
             foreach (TextBox tb in boxes)
             {
                 tb.Background = ColorUtil.FrozenBrush(boxBg);
@@ -4519,10 +5546,19 @@ namespace BunkoShelf
             _fontSizeLabel.Foreground = ColorUtil.FrozenBrush(ink);
             _zoomPctLabel.Foreground = ColorUtil.FrozenBrush(ink);
 
-            Border[] tracks = new Border[] { _dirTrack, _pageModeTrack, _drawerTabTrack, _sizeTrack, _lineTrack, _marginTrack, _fontTrack, _weightTrack, _scriptTrack, _zoomTrack, _zoomPresetTrack, _darkInvertTrack };
+            Border[] tracks = new Border[] { _presetTrack, _deskLightTrack, _audioTrack, _dirTrack, _pageModeTrack, _drawerTabTrack, _sizeTrack, _lineTrack, _marginTrack, _fontTrack, _weightTrack, _scriptTrack, _zoomTrack, _zoomPresetTrack, _darkInvertTrack };
             foreach (Border tr in tracks) tr.Background = ColorUtil.FrozenBrush(trackBg);
 
             Color activePillBg = night ? Color.FromRgb(56, 60, 68) : Color.FromRgb(255, 254, 251);
+            bool imgB = IsImageDominantActive;
+            bool p1Act = imgB ? (!_preferSinglePage && _theme != ReaderTheme.QuietNight && Math.Abs(_zoomScale - 1.0) < 0.08) : (_isVertical && _theme == ReaderTheme.WarmBunko);
+            bool p2Act = imgB ? (_preferSinglePage && _theme != ReaderTheme.QuietNight) : (!_isVertical && _theme == ReaderTheme.PaperWhite);
+            bool p3Act = _theme == ReaderTheme.QuietNight;
+            StyleTrackSegment(_preset1Btn, p1Act, activePillBg, ink, muted);
+            StyleTrackSegment(_preset2Btn, p2Act, activePillBg, ink, muted);
+            StyleTrackSegment(_preset3Btn, p3Act, activePillBg, ink, muted);
+            for (int li = 0; li < 4; li++) StyleTrackSegment(_deskLightBtns[li], _deskLightMode == li, activePillBg, ink, muted);
+            for (int ai = 0; ai < 4; ai++) StyleTrackSegment(_audioBtns[ai], _ambientSoundMode == ai, activePillBg, ink, muted);
             StyleTrackSegment(_layoutVerticalBtn, _isVertical, activePillBg, ink, muted);
             StyleTrackSegment(_layoutHorizontalBtn, !_isVertical, activePillBg, ink, muted);
             StyleTrackSegment(_dualPageBtn, !_preferSinglePage, activePillBg, ink, muted);
@@ -4564,6 +5600,7 @@ namespace BunkoShelf
             StyleTrackSegment(_darkInvertOffBtn, !_darkInvertFixed, activePillBg, ink, muted);
 
             StyleTrackSegment(_noteSaveBtn, true, accent, Colors.White, Colors.White);
+            StyleTrackSegment(_recallGoBtn, true, accent, Colors.White, Colors.White);
 
             UpdateConcentricSwatchActive(_swatchWhiteBtn, _theme == ReaderTheme.PaperWhite, accent, hairline);
             UpdateConcentricSwatchActive(_swatchWarmBtn, _theme == ReaderTheme.WarmBunko, accent, hairline);

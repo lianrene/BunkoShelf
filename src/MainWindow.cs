@@ -32,6 +32,10 @@ namespace BunkoShelf
         private readonly TextBlock _brandTitle;
         private readonly Border _brandRule;
         private readonly TextBlock _brandCount;
+        private readonly Border _navTrack;
+        private readonly Button _navShelfBtn;
+        private readonly Button _navWallBtn;
+        private bool _wallActive;
         private readonly StackPanel _shelfActionsGroup;
         private readonly Border _searchHost;
         private readonly TextBox _shelfSearchBox;
@@ -51,6 +55,8 @@ namespace BunkoShelf
 
         private readonly Grid _stageRoot;
         private readonly BookshelfView _shelfView;
+        private readonly CommonplaceWallView _quoteWall;
+        private readonly PostcardModalOverlay _postcardOverlay;
         private readonly BlurEffect _shelfBlurEffect;
         private readonly ReaderView _readerView;
         private readonly Book3DStage _stage3D;
@@ -59,8 +65,10 @@ namespace BunkoShelf
         private readonly Grid _inspectOverlay;
         private readonly StackPanel _editorialSpecPanel;
         private readonly TextBlock _specImprint;
+        private readonly VermilionSealElement _specSeal;
         private readonly TextBlock _specTitle;
         private readonly TextBlock _specAuthor;
+        private readonly TextBlock _specObiQuote;
         private readonly Border _specRule;
         private readonly TextBlock _specPagesVal;
         private readonly TextBlock _specThickVal;
@@ -70,6 +78,7 @@ namespace BunkoShelf
         private readonly TextBlock _specProgLbl;
         private readonly TextBlock _specDesc;
         private readonly Button _specOpenBtn;
+        private readonly Button _specGalleryLink;
         private readonly Button _specEditLink;
         private readonly Button _specReturnLink;
 
@@ -89,16 +98,21 @@ namespace BunkoShelf
         private readonly TextBox _editTitleBox;
         private readonly TextBox _editAuthorBox;
         private readonly TextBox _editPublisherBox;
+        private readonly TextBox _editSeriesBox;
+        private readonly TextBox _editSealBox;
+        private readonly TextBox _editObiBox;
         private readonly TextBox _editDescBox;
         private readonly Border _editStyleTrack;
         private readonly Button[] _editStyleBtns;
         private readonly StackPanel _editSwatchesRow;
         private readonly TextBox _editHexBox;
         private readonly Button _editCoverBtn;
+        private readonly Button _editFinishedBtn;
         private readonly Button _editCancelBtn;
         private readonly Button _editSaveBtn;
         private BookItem _editingBook;
         private int _editSelectedStyle;
+        private bool _editIsFinished;
 
         // Drag-and-drop overlay
         private readonly Border _dropOverlay;
@@ -113,6 +127,8 @@ namespace BunkoShelf
         private BitmapSource _activeTitlePageTex;
         private int _pendingFlipTargetPage;
         private bool _autoOpenAfterPullOut;
+        private bool _openGalleryAfterOpen;
+        private ReadingAnchor? _pendingQuoteAnchor;
         private bool _isFullscreen;
         private WindowState _preFullscreenState;
         private bool _isImporting;
@@ -221,6 +237,16 @@ namespace BunkoShelf
             _shelfView.ImportRequested += OnImportRequested;
             _stageRoot.Children.Add(_shelfView);
 
+            // Layer 0b: Global Cross-Book Commonplace Wall (全库案头书摘墙)
+            _quoteWall = new CommonplaceWallView
+            {
+                Margin = new Thickness(0, 48, 0, 0)
+            };
+            _quoteWall.OpenQuoteRequested += OnOpenQuoteFromWall;
+            _quoteWall.DeleteQuoteRequested += OnDeleteQuoteFromWall;
+            _quoteWall.PostcardRequested += OnPostcardRequested;
+            _stageRoot.Children.Add(_quoteWall);
+
             // Layer 1: Stacked Page-Block Reader View (spans full window, shares single 48px caption bar!)
             _readerView = new ReaderView();
             _readerView.ConfigureExtendedPreferences(_library.State);
@@ -230,6 +256,8 @@ namespace BunkoShelf
             _readerView.ProgressChanged += OnReaderProgressChanged;
             _readerView.BookmarksChanged += delegate { _library.SaveState(); };
             _readerView.HighlightsChanged += delegate { _library.SaveState(); };
+            _readerView.BookProfileChanged += delegate { _library.SaveState(); };
+            _readerView.PostcardRequested += OnPostcardRequested;
             _readerView.ReadTimeUpdated += delegate { _library.RequestSave(); };
             _readerView.SettingsChanged += OnReaderSettingsChanged;
             _readerView.ExtendedSettingsChanged += OnReaderExtendedSettingsChanged;
@@ -263,14 +291,21 @@ namespace BunkoShelf
                 VerticalAlignment = VerticalAlignment.Center
             };
 
+            DockPanel specTopRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            _specSeal = new VermilionSealElement { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            _specSeal.Clicked += ToggleActiveBookFinishedSeal;
+            DockPanel.SetDock(_specSeal, Dock.Right);
+            specTopRow.Children.Add(_specSeal);
+
             _specImprint = new TextBlock
             {
                 FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
-                Margin = new Thickness(0, 0, 0, 10)
+                VerticalAlignment = VerticalAlignment.Center
             };
-            _editorialSpecPanel.Children.Add(_specImprint);
+            specTopRow.Children.Add(_specImprint);
+            _editorialSpecPanel.Children.Add(specTopRow);
 
             _specTitle = new TextBlock
             {
@@ -286,9 +321,20 @@ namespace BunkoShelf
             {
                 FontFamily = new FontFamily("Noto Serif SC, STSong"),
                 FontSize = 13.5,
-                Margin = new Thickness(0, 8, 0, 20)
+                Margin = new Thickness(0, 8, 0, 12)
             };
             _editorialSpecPanel.Children.Add(_specAuthor);
+
+            _specObiQuote = new TextBlock
+            {
+                FontFamily = new FontFamily("Noto Serif SC, STSong"),
+                FontSize = 12.2,
+                FontStyle = FontStyles.Italic,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 14),
+                Visibility = Visibility.Collapsed
+            };
+            _editorialSpecPanel.Children.Add(_specObiQuote);
 
             _specRule = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 18) };
             _editorialSpecPanel.Children.Add(_specRule);
@@ -320,17 +366,27 @@ namespace BunkoShelf
                 VerticalAlignment = VerticalAlignment.Center
             };
             _specOpenBtn = CreatePrimarySquareButton("翻开阅读");
-            _specOpenBtn.Margin = new Thickness(0, 0, 16, 0);
+            _specOpenBtn.Margin = new Thickness(0, 0, 14, 0);
             _specOpenBtn.Click += delegate { OnOpenInspectedBook(); };
 
+            _specGalleryLink = CreateTextLinkButton("彩插画廊");
+            _specGalleryLink.Margin = new Thickness(0, 0, 12, 0);
+            _specGalleryLink.ToolTip = "打开本书并直接浏览全书彩插画廊 (G)";
+            _specGalleryLink.Click += delegate
+            {
+                _openGalleryAfterOpen = true;
+                OnOpenInspectedBook();
+            };
+
             _specEditLink = CreateTextLinkButton("编辑书目");
-            _specEditLink.Margin = new Thickness(0, 0, 14, 0);
+            _specEditLink.Margin = new Thickness(0, 0, 12, 0);
             _specEditLink.Click += delegate { if (_activeBook != null) OpenEditBookModal(_activeBook); };
 
             _specReturnLink = CreateTextLinkButton("放回原位  Esc");
             _specReturnLink.Click += delegate { OnReturnInspectedBook(); };
 
             actionRow.Children.Add(_specOpenBtn);
+            actionRow.Children.Add(_specGalleryLink);
             actionRow.Children.Add(_specEditLink);
             actionRow.Children.Add(_specReturnLink);
             _editorialSpecPanel.Children.Add(actionRow);
@@ -378,6 +434,36 @@ namespace BunkoShelf
             _brandGroup.Children.Add(_brandTitle);
             _brandGroup.Children.Add(_brandRule);
             _brandGroup.Children.Add(_brandCount);
+
+            // Quiet 2-Segment Top Switcher: 书架 | 书摘墙
+            _navTrack = new Border
+            {
+                Height = 30,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(2.5),
+                Margin = new Thickness(18, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            WindowChrome.SetIsHitTestVisibleInChrome(_navTrack, true);
+            Grid navGrid = new Grid();
+            navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            _navShelfBtn = CreateSimpleSegment("书架");
+            _navShelfBtn.Height = 25;
+            _navShelfBtn.Click += delegate { SwitchTopView(false); };
+            WindowChrome.SetIsHitTestVisibleInChrome(_navShelfBtn, true);
+            Grid.SetColumn(_navShelfBtn, 0);
+            navGrid.Children.Add(_navShelfBtn);
+            _navWallBtn = CreateSimpleSegment("书摘墙");
+            _navWallBtn.Height = 25;
+            _navWallBtn.ToolTip = "汇集全库划线、批注与实体和纸明信片";
+            _navWallBtn.Click += delegate { SwitchTopView(true); };
+            WindowChrome.SetIsHitTestVisibleInChrome(_navWallBtn, true);
+            Grid.SetColumn(_navWallBtn, 1);
+            navGrid.Children.Add(_navWallBtn);
+            _navTrack.Child = navGrid;
+            _brandGroup.Children.Add(_navTrack);
+
             Grid.SetColumn(_brandGroup, 0);
             _headerBar.Children.Add(_brandGroup);
 
@@ -613,6 +699,22 @@ namespace BunkoShelf
 
             _editDescBox = AddEditorField(editStack, "简介", true);
 
+            Grid craftTwoCol = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            craftTwoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+            craftTwoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            craftTwoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+            StackPanel serCol = new StackPanel();
+            _editSeriesBox = AddEditorField(serCol, "系列书盒名（同系列自动归入精装函套）", false);
+            Grid.SetColumn(serCol, 0);
+            craftTwoCol.Children.Add(serCol);
+            StackPanel sealCol = new StackPanel();
+            _editSealBox = AddEditorField(sealCol, "藏书印落款（1–4字）", false);
+            Grid.SetColumn(sealCol, 2);
+            craftTwoCol.Children.Add(sealCol);
+            editStack.Children.Add(craftTwoCol);
+
+            _editObiBox = AddEditorField(editStack, "自定义书腰评语（印于实体书脊与 3D 封面腰封）", false);
+
             editStack.Children.Add(MakeEditCaption("书脊版式"));
             _editStyleTrack = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(3), Margin = new Thickness(0, 5, 0, 12) };
             Grid stGrid = new Grid();
@@ -687,6 +789,18 @@ namespace BunkoShelf
             colorRow.Children.Add(_editCoverBtn);
             editStack.Children.Add(colorRow);
 
+            DockPanel editBottomRow = new DockPanel();
+            _editFinishedBtn = CreateHairlineGhostButton(new TextBlock
+            {
+                Text = "加盖「阅毕」朱砂章",
+                FontFamily = new FontFamily("Segoe UI Variable Text, Noto Sans SC"),
+                FontSize = 11.8
+            }, 34);
+            _editFinishedBtn.Padding = new Thickness(12, 0, 12, 0);
+            _editFinishedBtn.Click += delegate { _editIsFinished = !_editIsFinished; StyleEditModalTheme(); };
+            DockPanel.SetDock(_editFinishedBtn, Dock.Left);
+            editBottomRow.Children.Add(_editFinishedBtn);
+
             StackPanel editBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             _editCancelBtn = CreateTextLinkButton("取消");
             _editCancelBtn.Margin = new Thickness(0, 0, 16, 0);
@@ -695,7 +809,8 @@ namespace BunkoShelf
             _editSaveBtn.Click += delegate { SaveEditBookModal(); };
             editBtns.Children.Add(_editCancelBtn);
             editBtns.Children.Add(_editSaveBtn);
-            editStack.Children.Add(editBtns);
+            editBottomRow.Children.Add(editBtns);
+            editStack.Children.Add(editBottomRow);
 
             _editSheet.Child = editStack;
             _editBackdrop.Children.Add(_editSheet);
@@ -727,6 +842,11 @@ namespace BunkoShelf
             _dropInnerBox.Child = _dropLabel;
             _dropOverlay.Child = _dropInnerBox;
             _canvasHost.Children.Add(_dropOverlay);
+
+            // ===================== TOP-LEVEL WASHI POSTCARD PREVIEW MODAL =====================
+            _postcardOverlay = new PostcardModalOverlay();
+            Grid.SetRowSpan(_postcardOverlay, 2);
+            _canvasHost.Children.Add(_postcardOverlay);
 
             StateChanged += OnWindowStateChanged;
             SizeChanged += delegate { UpdateInspectLayout(); };
@@ -867,6 +987,16 @@ namespace BunkoShelf
             _brandRule.Background = ColorUtil.FrozenBrush(_palette.Hairline);
             _brandCount.Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk);
 
+            Color navTrackBg = _palette.IsDark ? Color.FromRgb(42, 45, 52) : Color.FromRgb(234, 230, 222);
+            Color navActiveBg = _palette.IsDark ? Color.FromRgb(58, 62, 70) : Color.FromRgb(255, 254, 251);
+            _navTrack.Background = ColorUtil.FrozenBrush(navTrackBg);
+            _navShelfBtn.Background = !_wallActive ? ColorUtil.FrozenBrush(navActiveBg) : Brushes.Transparent;
+            _navShelfBtn.Foreground = ColorUtil.FrozenBrush(!_wallActive ? _palette.PrimaryInk : _palette.SecondaryInk);
+            _navShelfBtn.FontWeight = !_wallActive ? FontWeights.Medium : FontWeights.Normal;
+            _navWallBtn.Background = _wallActive ? ColorUtil.FrozenBrush(navActiveBg) : Brushes.Transparent;
+            _navWallBtn.Foreground = ColorUtil.FrozenBrush(_wallActive ? _palette.PrimaryInk : _palette.SecondaryInk);
+            _navWallBtn.FontWeight = _wallActive ? FontWeights.Medium : FontWeights.Normal;
+
             _searchHost.Background = ColorUtil.FrozenBrush(_palette.ElevatedSurface);
             _searchHost.BorderBrush = ColorUtil.FrozenBrush(_palette.Hairline);
             _shelfSearchBox.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
@@ -891,6 +1021,7 @@ namespace BunkoShelf
             _specImprint.Foreground = ColorUtil.FrozenBrush(_palette.Accent);
             _specTitle.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
             _specAuthor.Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk);
+            _specObiQuote.Foreground = ColorUtil.FrozenBrush(_palette.Accent);
             _specRule.Background = ColorUtil.FrozenBrush(_palette.Hairline);
             _specPagesVal.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
             _specThickVal.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
@@ -902,6 +1033,7 @@ namespace BunkoShelf
 
             _specOpenBtn.Background = ColorUtil.FrozenBrush(_palette.IsDark ? Color.FromRgb(214, 211, 203) : Color.FromRgb(35, 33, 30));
             _specOpenBtn.Foreground = ColorUtil.FrozenBrush(_palette.IsDark ? Color.FromRgb(22, 23, 26) : Color.FromRgb(251, 249, 244));
+            _specGalleryLink.Foreground = ColorUtil.FrozenBrush(_palette.Accent);
             _specEditLink.Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk);
             _specReturnLink.Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk);
 
@@ -922,6 +1054,8 @@ namespace BunkoShelf
 
             _shelfView.SetPalette(_palette);
             _stage3D.SetPalette(_palette);
+            _postcardOverlay.ApplyTheme(_palette);
+            if (_wallActive) _quoteWall.SetData(_library.State.Books, _palette, _library.State.OwnerSealName);
         }
 
         private void StyleEditModalTheme()
@@ -930,7 +1064,7 @@ namespace BunkoShelf
             _editSheet.BorderBrush = ColorUtil.FrozenBrush(_palette.Hairline);
             _editHeader.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
             Color inputBg = _palette.IsDark ? Color.FromRgb(24, 26, 30) : Colors.White;
-            foreach (TextBox tb in new[] { _editTitleBox, _editAuthorBox, _editPublisherBox, _editDescBox, _editHexBox })
+            foreach (TextBox tb in new[] { _editTitleBox, _editAuthorBox, _editPublisherBox, _editSeriesBox, _editSealBox, _editObiBox, _editDescBox, _editHexBox })
             {
                 tb.Background = ColorUtil.FrozenBrush(inputBg);
                 tb.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
@@ -940,6 +1074,16 @@ namespace BunkoShelf
             _editCoverBtn.BorderBrush = ColorUtil.FrozenBrush(_palette.Hairline);
             TextBlock covLbl = _editCoverBtn.Content as TextBlock;
             if (covLbl != null) covLbl.Foreground = ColorUtil.FrozenBrush(_palette.PrimaryInk);
+
+            Color vermilion = Color.FromRgb(168, 56, 44);
+            _editFinishedBtn.Background = _editIsFinished ? ColorUtil.FrozenBrush(vermilion) : Brushes.Transparent;
+            _editFinishedBtn.BorderBrush = ColorUtil.FrozenBrush(_editIsFinished ? vermilion : _palette.Hairline);
+            TextBlock finLbl = _editFinishedBtn.Content as TextBlock;
+            if (finLbl != null)
+            {
+                finLbl.Text = _editIsFinished ? "已加盖「阅毕」朱砂章 ✓" : "加盖「阅毕」朱砂章";
+                finLbl.Foreground = ColorUtil.FrozenBrush(_editIsFinished ? Colors.White : _palette.PrimaryInk);
+            }
 
             Color trackBg = _palette.IsDark ? Color.FromRgb(44, 47, 54) : Color.FromRgb(236, 233, 226);
             Color activeBg = _palette.IsDark ? Color.FromRgb(58, 62, 70) : Color.FromRgb(255, 254, 251);
@@ -954,6 +1098,61 @@ namespace BunkoShelf
             _editCancelBtn.Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk);
             _editSaveBtn.Background = ColorUtil.FrozenBrush(_palette.Accent);
             _editSaveBtn.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(251, 249, 244));
+        }
+
+        private void SwitchTopView(bool showWall)
+        {
+            if (_readerView.Visibility == Visibility.Visible || _stage3D.Mode != StageMode.Hidden) return;
+            _wallActive = showWall;
+            _shelfView.Visibility = showWall ? Visibility.Collapsed : Visibility.Visible;
+            _quoteWall.Visibility = showWall ? Visibility.Visible : Visibility.Collapsed;
+            _searchHost.Visibility = Visibility.Collapsed;
+            _shelfSearchBtn.Visibility = showWall ? Visibility.Collapsed : Visibility.Visible;
+            _sortBtn.Visibility = showWall ? Visibility.Collapsed : Visibility.Visible;
+            if (showWall)
+            {
+                _quoteWall.SetData(_library.State.Books, _palette, _library.State.OwnerSealName);
+            }
+            else
+            {
+                RefreshBookCountAndShelf();
+            }
+            ApplyAtmospherePalette();
+        }
+
+        private void OnOpenQuoteFromWall(BookItem book, HighlightEntry hl)
+        {
+            if (book == null || hl == null) return;
+            SwitchTopView(false);
+            _pendingQuoteAnchor = hl.StartAnchor();
+            UpdateLayout();
+            OnDirectOpenRequested(book);
+        }
+
+        private void OnDeleteQuoteFromWall(BookItem book, HighlightEntry hl)
+        {
+            if (book != null && book.Highlights != null)
+            {
+                book.Highlights.Remove(hl);
+                _library.SaveState();
+            }
+        }
+
+        private void OnPostcardRequested(BookItem book, HighlightEntry hl)
+        {
+            _postcardOverlay.Show(book, hl, _palette, _library.State.OwnerSealName);
+        }
+
+        private void ToggleActiveBookFinishedSeal()
+        {
+            if (_activeBook == null) return;
+            _activeBook.IsFinished = !_activeBook.IsFinished;
+            _library.SaveState();
+            _shelfView.InvalidateBookTexture(_activeBook.Id);
+            BookResourceCache.EvictCovers(_activeBook.Id);
+            PopulateEditorialSpec(_activeBook);
+            RefreshBookCountAndShelf();
+            _shelfView.SetPulledOutBook(_activeBook.Id);
         }
 
         private void OpenShelfSearch()
@@ -1111,7 +1310,7 @@ namespace BunkoShelf
             _activeFrontCoverTex = BookResourceCache.GetFrontCover(book, rightBound);
             _activeBackCoverTex = BookResourceCache.GetBackCover(book);
             _activeEndpaperTex = BookTextureFactory.RenderInnerEndpaperTexture(book, rTheme, 640, 910, rightBound);
-            _activeTitlePageTex = BookTextureFactory.RenderTitlePageTexture(book, rTheme, 640, 910, rightBound);
+            _activeTitlePageTex = BookTextureFactory.RenderTitlePageTexture(book, rTheme, 640, 910, rightBound, _library.State.OwnerSealName);
 
             PopulateEditorialSpec(book);
             UpdateInspectLayout();
@@ -1132,11 +1331,24 @@ namespace BunkoShelf
         {
             string pub = string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher.Trim();
             string fmt = string.IsNullOrWhiteSpace(book.Format) ? "EPUB" : book.Format.ToUpperInvariant();
-            _specImprint.Text = pub.IndexOf(fmt, StringComparison.OrdinalIgnoreCase) >= 0
+            string seriesTag = string.IsNullOrWhiteSpace(book.SeriesName) ? "" : ("   ·   " + book.SeriesName.Trim() + " 系列");
+            _specImprint.Text = (pub.IndexOf(fmt, StringComparison.OrdinalIgnoreCase) >= 0
                 ? SpaceOutLabel(pub)
-                : (SpaceOutLabel(pub) + "   ·   " + fmt);
+                : (SpaceOutLabel(pub) + "   ·   " + fmt)) + seriesTag;
+            string sealLbl = book.IsFinished ? "阅毕" : (string.IsNullOrWhiteSpace(_library.State.OwnerSealName) ? "藏书" : _library.State.OwnerSealName);
+            _specSeal.Update(sealLbl, book.IsFinished);
             _specTitle.Text = book.Title;
             _specAuthor.Text = (string.IsNullOrWhiteSpace(book.Author) ? "佚名" : book.Author) + "　著";
+
+            if (!string.IsNullOrWhiteSpace(book.ObiQuote))
+            {
+                _specObiQuote.Text = "「" + book.ObiQuote.Trim() + "」";
+                _specObiQuote.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _specObiQuote.Visibility = Visibility.Collapsed;
+            }
 
             _specPagesVal.Text = string.Format("{0}", book.PageCount);
             _specThickVal.Text = string.Format("{0:F1} mm", book.ComputePhysicalThicknessMm());
@@ -1186,7 +1398,7 @@ namespace BunkoShelf
                 _readerView.PrepareBook(_activeBook, epub, _stageRoot, out spreadRect, out leftTex, out rightTex);
 
                 ReaderTheme rTheme = (ReaderTheme)_library.State.ReaderThemeIndex;
-                _activeTitlePageTex = BookTextureFactory.RenderTitlePageTexture(_activeBook, rTheme, 640, 910, _library.State.VerticalLayout);
+                _activeTitlePageTex = BookTextureFactory.RenderTitlePageTexture(_activeBook, rTheme, 640, 910, _readerView.IsVerticalLayout, _library.State.OwnerSealName);
 
                 _stage3D.StartOpenBook(spreadRect, _activeTitlePageTex, leftTex, rightTex);
             }
@@ -1212,6 +1424,17 @@ namespace BunkoShelf
             _readerView.Visibility = Visibility.Visible;
             _readerView.NotifyOpened();
             UpdateHeaderVisibilityForReader(true);
+            if (_pendingQuoteAnchor.HasValue)
+            {
+                ReadingAnchor target = _pendingQuoteAnchor.Value;
+                _pendingQuoteAnchor = null;
+                _readerView.JumpToAnchor(target);
+            }
+            if (_openGalleryAfterOpen)
+            {
+                _openGalleryAfterOpen = false;
+                _readerView.OpenIllustrationGallery();
+            }
         }
 
         private void OnReaderCloseRequested()
@@ -1320,6 +1543,8 @@ namespace BunkoShelf
             _library.State.ReaderCustomFontFamily = snap.ReaderCustomFontFamily ?? string.Empty;
             _library.State.ChineseScriptMode = snap.ChineseScriptMode;
             _library.State.DarkInvertFixedPages = snap.DarkInvertFixedPages;
+            _library.State.DeskLightMode = snap.DeskLightMode;
+            _library.State.AmbientSoundMode = snap.AmbientSoundMode;
             _library.State.TtsRate = snap.TtsRate;
             _library.State.VerticalLayout = snap.VerticalLayout;
             _library.SaveState();
@@ -1450,9 +1675,13 @@ namespace BunkoShelf
             _editTitleBox.Text = book.Title ?? string.Empty;
             _editAuthorBox.Text = book.Author ?? string.Empty;
             _editPublisherBox.Text = book.Publisher ?? string.Empty;
+            _editSeriesBox.Text = book.SeriesName ?? string.Empty;
+            _editSealBox.Text = string.IsNullOrWhiteSpace(_library.State.OwnerSealName) ? "藏书" : _library.State.OwnerSealName;
+            _editObiBox.Text = book.ObiQuote ?? string.Empty;
             _editDescBox.Text = book.Description ?? string.Empty;
             _editHexBox.Text = book.SpineBgHex ?? "#304878";
             _editSelectedStyle = ((book.SpineStyle % 3) + 3) % 3;
+            _editIsFinished = book.IsFinished;
             StyleEditModalTheme();
             _editBackdrop.Visibility = Visibility.Visible;
             _editTitleBox.Focus();
@@ -1498,6 +1727,11 @@ namespace BunkoShelf
             if (string.IsNullOrEmpty(b.Author)) b.Author = "佚名";
             b.Publisher = (_editPublisherBox.Text ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(b.Publisher)) b.Publisher = "轻文库";
+            b.SeriesName = (_editSeriesBox.Text ?? string.Empty).Trim();
+            b.ObiQuote = (_editObiBox.Text ?? string.Empty).Trim();
+            b.IsFinished = _editIsFinished;
+            string sealTxt = (_editSealBox.Text ?? string.Empty).Trim();
+            _library.State.OwnerSealName = string.IsNullOrEmpty(sealTxt) ? "藏书" : (sealTxt.Length > 4 ? sealTxt.Substring(0, 4) : sealTxt);
             b.Description = (_editDescBox.Text ?? string.Empty).Trim();
             b.SpineStyle = _editSelectedStyle;
 
@@ -1561,6 +1795,11 @@ namespace BunkoShelf
 
         private void OnWindowKeyDown(object sender, KeyEventArgs e)
         {
+            if (_postcardOverlay.Visibility == Visibility.Visible)
+            {
+                if (e.Key == Key.Escape) { _postcardOverlay.Hide(); e.Handled = true; }
+                return;
+            }
             if (_editBackdrop.Visibility == Visibility.Visible)
             {
                 if (e.Key == Key.Escape) { CloseEditBookModal(); e.Handled = true; }
@@ -1680,6 +1919,29 @@ namespace BunkoShelf
                 if (step == 0)
                 {
                     Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "01_gallery_daylight.png"));
+
+                    // Capture Commonplace Wall + Excerpt Postcard Modal
+                    SwitchTopView(true);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "01b_commonplace_wall.png"));
+
+                    BookItem sampleB = _library.State.Books.FirstOrDefault(b => b.Highlights != null && b.Highlights.Count > 0)
+                        ?? _library.State.Books.FirstOrDefault();
+                    HighlightEntry sampleH = (sampleB != null && sampleB.Highlights != null && sampleB.Highlights.Count > 0)
+                        ? sampleB.Highlights[0]
+                        : new HighlightEntry
+                        {
+                            ChapterTitle = "序章 · 初遇之风",
+                            Quote = "每一本被认真翻阅过的书，都会在折痕与留白里记住读者当时的呼吸。",
+                            Note = "把真正打动自己的句子留在案头，才算是把一本书读成了自己的一部分。"
+                        };
+                    OnPostcardRequested(sampleB, sampleH);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "01c_excerpt_postcard.png"));
+                    _postcardOverlay.Hide();
+                    SwitchTopView(false);
+                    UpdateLayout();
+
                     if (_library.State.Books.Count > 1)
                     {
                         BookItem b1 = _library.State.Books[1];
@@ -1698,6 +1960,10 @@ namespace BunkoShelf
                 }
                 else if (step == 2)
                 {
+                    // Fold real 3D dog-ear corner bookmark + cast subtle morning window light
+                    _readerView.EnsureBookmarkFoldedForCheck();
+                    _readerView.SetDeskLightForCheck(1);
+                    UpdateLayout();
                     Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "03_vertical_bunko_reader.png"));
                     _readerView.TurnNextSpread();
                     timer.Interval = TimeSpan.FromMilliseconds(190);
@@ -1711,26 +1977,43 @@ namespace BunkoShelf
                 }
                 else if (step == 4)
                 {
+                    _readerView.SetDeskLightForCheck(0);
                     _readerView.SetVerticalLayout(false);
-                    _readerView.SetFontSize(24.0, false);
+                    _readerView.SetFontSize(22.0, false);
                     _readerView.ShowAaPopoverForCheck(true);
                     UpdateLayout();
                     Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05_horizontal_largefont_aa.png"));
                     _readerView.ShowAaPopoverForCheck(false);
 
-                    _readerView.SetThemeForCheck(ReaderTheme.SageMist);
-                    _readerView.SetFontSize(17.5, false);
-                    _readerView.ShowDrawerTabForCheck(0, true);
+                    // Zero-Spoiler Term Recall Card
+                    _readerView.ShowRecallForCheck("星屑");
                     UpdateLayout();
-                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05b_sage_toc_search.png"));
-                    _readerView.ShowDrawerTabForCheck(0, false);
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05b_spoiler_safe_recall.png"));
+                    _readerView.ShowRecallForCheck(null);
 
+                    // Dismiss recall & showcase Optical Reading Loupe
+                    _readerView.ShowAaPopoverForCheck(false);
+                    _readerView.SetFontSize(17.5, false);
+                    _readerView.SetLoupeForCheck(true);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05c_optical_loupe.png"));
+                    _readerView.SetLoupeForCheck(false);
+
+                    // Full-Book Color Insert Gallery
+                    _readerView.ShowGalleryForCheck(true);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05d_color_insert_gallery.png"));
+                    _readerView.ShowGalleryForCheck(false);
+
+                    // Quiet Night + Desk Lamp + 145% Zoom
                     _readerView.SetThemeForCheck(ReaderTheme.QuietNight);
+                    _readerView.SetDeskLightForCheck(3);
                     _readerView.SetZoomScale(1.45, true);
                     UpdateLayout();
-                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05c_night_zoom145.png"));
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05e_night_zoom145.png"));
 
                     _readerView.ResetZoomAndPan(false);
+                    _readerView.SetDeskLightForCheck(0);
                     _readerView.SetThemeForCheck(ReaderTheme.PaperWhite);
                     _readerView.SetVerticalLayout(true);
                     OnReaderCloseRequested();

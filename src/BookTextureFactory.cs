@@ -306,8 +306,10 @@ namespace BunkoShelf
                     }
                 }
 
-                // 4. Foot: Physical Obi Paper Band (styles 0 & 2) OR debossed clothbound imprint (style 1)
-                if (hasObi)
+                // 4. Foot: Physical Obi Paper Band (styles 0 & 2, or whenever user wrote a custom ObiQuote!)
+                bool customObi = !string.IsNullOrWhiteSpace(book.ObiQuote);
+                bool showObi = hasObi || customObi;
+                if (showObi)
                 {
                     LinearGradientBrush obiCast = new LinearGradientBrush
                     {
@@ -330,28 +332,29 @@ namespace BunkoShelf
                     dc.DrawLine(headRule, new Point(marginX, obiTop + 2.0), new Point(widthDip - marginX, obiTop + 2.0));
                 }
 
-                // Adaptive publisher typography (allows up to 6 chars so "富士见文库" & "MF文库J" NEVER clip!)
-                string pub = string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher.Trim();
-                if (pub.Length > 6) pub = pub.Substring(0, 5) + "…";
-                double pubAvailH = obiH - (hasObi ? 9.0 : 18.0);
+                // Adaptive Obi Typography: custom ObiQuote takes stage when set, else publisher imprint
+                string obiText = customObi ? book.ObiQuote.Trim() : (string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher.Trim());
+                if (obiText.Length > 7) obiText = obiText.Substring(0, 6) + "…";
+                double pubAvailH = obiH - (showObi ? 9.0 : 18.0);
                 double pubFontByWidth = Math.Max(6.6, Math.Min(9.2, widthDip * 0.30));
-                double pubFontByHeight = pubAvailH / Math.Max(1.0, pub.Length * 1.08);
+                double pubFontByHeight = pubAvailH / Math.Max(1.0, obiText.Length * 1.08);
                 double pubFont = Math.Max(6.2, Math.Min(pubFontByWidth, pubFontByHeight));
                 double pubStep = pubFont * 1.08;
-                double pubTotalH = pub.Length * pubStep;
-                double pubStartY = obiTop + Math.Max(3.5, (obiH - pubTotalH) * 0.48) - (hasObi ? 0.0 : 2.0);
-                Brush imprintBrush = ColorUtil.FrozenBrush(hasObi ? obiInkCol : Color.FromArgb(205, inkCol.R, inkCol.G, inkCol.B));
-                for (int i = 0; i < pub.Length; i++)
+                double pubTotalH = obiText.Length * pubStep;
+                double pubStartY = obiTop + Math.Max(3.5, (obiH - pubTotalH) * 0.48) - (showObi ? 0.0 : 2.0);
+                Color obiTextCol = customObi ? Color.FromRgb(158, 72, 50) : (showObi ? obiInkCol : Color.FromArgb(205, inkCol.R, inkCol.G, inkCol.B));
+                Brush imprintBrush = ColorUtil.FrozenBrush(obiTextCol);
+                for (int i = 0; i < obiText.Length; i++)
                 {
-                    FormattedText pft = CreateText(pub[i].ToString(), SerifTypeface, pubFont, imprintBrush);
+                    FormattedText pft = CreateText(obiText[i].ToString(), SerifTypeface, pubFont, imprintBrush);
                     dc.DrawText(pft, new Point(widthDip * 0.5 - pft.Width * 0.5, pubStartY + i * pubStep));
                 }
 
-                // 5. Delicate bookmark ribbon (muted crimson when reading; antique gold when 100% completed!)
-                if (book.ReadingProgress >= 0.995)
+                // 5. Delicate bookmark ribbon OR carved vermilion "阅毕" seal on finished volumes!
+                if (book.IsFinished || book.ReadingProgress >= 0.985)
                 {
-                    dc.DrawRectangle(ColorUtil.FrozenBrush(Color.FromRgb(194, 155, 89)), null,
-                        new Rect(widthDip - 5.5, obiTop - 10.0, 2.5, 11.0));
+                    double sealS = Math.Max(10.0, Math.Min(13.5, widthDip * 0.36));
+                    ExcerptPostcardRenderer.DrawVermilionSeal(dc, new Rect((widthDip - sealS) * 0.5, obiTop - sealS - 5.0, sealS, sealS), "阅毕", true);
                 }
                 else if (book.ReadingProgress > 0.005)
                 {
@@ -446,6 +449,33 @@ namespace BunkoShelf
                     FormattedText pubFt = CreateText("—  " + (book.Publisher ?? "轻文库") + "  —", SerifTypeface, 16,
                         ColorUtil.FrozenBrush(Color.FromRgb(158, 90, 60)));
                     dc.DrawText(pubFt, new Point((pxWidth - pubFt.Width) * 0.5, obiTop + obiH * 0.45));
+                }
+
+                // Custom Physical Paper Obi Band draped across bottom of front cover when user writes ObiQuote!
+                if (!string.IsNullOrWhiteSpace(book.ObiQuote))
+                {
+                    double bandH = pxHeight * 0.175;
+                    double bandTop = pxHeight - bandH;
+                    LinearGradientBrush cast = new LinearGradientBrush { StartPoint = new Point(0.5, 0), EndPoint = new Point(0.5, 1) };
+                    cast.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.0));
+                    cast.GradientStops.Add(new GradientStop(Color.FromArgb(52, 0, 0, 0), 1.0));
+                    cast.Freeze();
+                    dc.DrawRectangle(cast, null, new Rect(0, bandTop - 14, pxWidth, 14));
+
+                    dc.DrawRectangle(ColorUtil.FrozenBrush(Color.FromRgb(248, 245, 237)), null, new Rect(0, bandTop, pxWidth, bandH));
+                    dc.DrawRectangle(GetPaperGrainBrush(false), null, new Rect(0, bandTop, pxWidth, bandH));
+                    Pen topRule = new Pen(ColorUtil.FrozenBrush(Color.FromRgb(158, 90, 60)), 2.2);
+                    topRule.Freeze();
+                    dc.DrawLine(topRule, new Point(0, bandTop + 1), new Point(pxWidth, bandTop + 1));
+
+                    string quote = book.ObiQuote.Trim();
+                    FormattedText qFt = CreateWrappedText("「" + quote + "」", SerifBoldTypeface, quote.Length > 14 ? 22 : 27,
+                        ColorUtil.FrozenBrush(Color.FromRgb(40, 36, 32)), pxWidth - 110, TextAlignment.Center);
+                    dc.DrawText(qFt, new Point(55, bandTop + Math.Max(22, (bandH - qFt.Height) * 0.44)));
+
+                    FormattedText subPub = CreateText((book.Publisher ?? "轻文库") + (string.IsNullOrWhiteSpace(book.SeriesName) ? "" : ("  ·  " + book.SeriesName)),
+                        UiTypeface, 13.5, ColorUtil.FrozenBrush(Color.FromRgb(158, 90, 60)));
+                    dc.DrawText(subPub, new Point((pxWidth - subPub.Width) * 0.5, bandTop + bandH - 36));
                 }
 
                 // Subtle French Groove crease along hinge edge
@@ -631,6 +661,11 @@ namespace BunkoShelf
 
         public static BitmapSource RenderTitlePageTexture(BookItem book, ReaderTheme theme, int pxW, int pxH, bool verticalBunko)
         {
+            return RenderTitlePageTexture(book, theme, pxW, pxH, verticalBunko, "藏书");
+        }
+
+        public static BitmapSource RenderTitlePageTexture(BookItem book, ReaderTheme theme, int pxW, int pxH, bool verticalBunko, string ownerSealName)
+        {
             Color paper = GetPaperColor(theme);
             Color ink = GetInkColor(theme);
             Color muted = GetMutedColor(theme);
@@ -688,6 +723,10 @@ namespace BunkoShelf
 
                     FormattedText pft = CreateText(book.Publisher ?? "轻文库", SerifTypeface, 11.5, mutB);
                     dc.DrawText(pft, new Point(72, pxH - 84));
+
+                    // Carved Vermilion Ex Libris Seal (朱砂藏书印 / 阅毕章)
+                    string sealLabel = (book != null && book.IsFinished) ? "阅毕" : (string.IsNullOrWhiteSpace(ownerSealName) ? "藏书" : ownerSealName);
+                    ExcerptPostcardRenderer.DrawVermilionSeal(dc, new Rect(76, pxH - 166, 52, 52), sealLabel, true);
                 }
                 else
                 {
@@ -707,7 +746,10 @@ namespace BunkoShelf
 
                     FormattedText pubFt = CreateText(book.Publisher ?? "轻文库", SerifTypeface, 12,
                         ColorUtil.FrozenBrush(Color.FromArgb(170, muted.R, muted.G, muted.B)));
-                    dc.DrawText(pubFt, new Point((pxW - pubFt.Width) * 0.5, pxH * 0.80));
+                    dc.DrawText(pubFt, new Point((pxW - pubFt.Width) * 0.5, pxH * 0.78));
+
+                    string sealLabel = (book != null && book.IsFinished) ? "阅毕" : (string.IsNullOrWhiteSpace(ownerSealName) ? "藏书" : ownerSealName);
+                    ExcerptPostcardRenderer.DrawVermilionSeal(dc, new Rect((pxW - 48) * 0.5, pxH * 0.84, 48, 48), sealLabel, true);
                 }
             }
 

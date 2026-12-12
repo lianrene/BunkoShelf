@@ -74,6 +74,11 @@ namespace BunkoShelf
                 if (b.Bookmarks == null) b.Bookmarks = new List<BookmarkEntry>();
                 if (b.Highlights == null) b.Highlights = new List<HighlightEntry>();
                 if (b.PreferredZoom < 0.7 || b.PreferredZoom > 3.2) b.PreferredZoom = 1.0;
+                if (b.SeriesName == null) b.SeriesName = string.Empty;
+                if (b.ObiQuote == null) b.ObiQuote = string.Empty;
+                if (b.PrefFontSize < 12.0 || b.PrefFontSize > 36.0) b.PrefFontSize = 17.5;
+                if (b.PrefLineHeightScale < 1.35 || b.PrefLineHeightScale > 2.4) b.PrefLineHeightScale = 1.85;
+                if (b.ReadingProgress >= 0.985) b.IsFinished = true;
                 if (b.FileHash == null) b.FileHash = string.Empty;
                 // Never silently delete a record (and its reading progress) just because the file moved.
                 b.IsMissing = string.IsNullOrEmpty(b.EpubPath) || !File.Exists(b.EpubPath);
@@ -84,6 +89,9 @@ namespace BunkoShelf
             if (loaded.ReaderMarginLevel < 0 || loaded.ReaderMarginLevel > 2) loaded.ReaderMarginLevel = 1;
             if (loaded.ReaderCustomFontFamily == null) loaded.ReaderCustomFontFamily = string.Empty;
             if (loaded.ChineseScriptMode < 0 || loaded.ChineseScriptMode > 2) loaded.ChineseScriptMode = 0;
+            if (string.IsNullOrWhiteSpace(loaded.OwnerSealName)) loaded.OwnerSealName = "藏书";
+            if (loaded.DeskLightMode < 0 || loaded.DeskLightMode > 3) loaded.DeskLightMode = 1;
+            if (loaded.AmbientSoundMode < 0 || loaded.AmbientSoundMode > 3) loaded.AmbientSoundMode = 1;
             State = loaded;
         }
 
@@ -348,6 +356,7 @@ namespace BunkoShelf
                     SpineTextHex = palette.TextHex,
                     SpineStyle = spineStyle,
                     HeightFactor = heightFactor,
+                    SeriesName = SeriesHelper.InferSeriesName(parsed.Title),
                     AddedUtc = DateTime.UtcNow.ToString("o")
                 };
             }
@@ -431,6 +440,7 @@ namespace BunkoShelf
             book.AnchorVersion = 1;
             book.LastReadUtc = DateTime.UtcNow.ToString("o");
             book.ReadingProgress = Math.Max(0.0, Math.Min(1.0, ratio));
+            if (book.ReadingProgress >= 0.985) book.IsFinished = true;
             RequestSave();
         }
 

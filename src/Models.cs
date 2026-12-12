@@ -273,6 +273,22 @@ namespace BunkoShelf
         public string LastReadUtc { get; set; }
         public int TotalReadSeconds { get; set; }
         public double PreferredZoom { get; set; }
+
+        // Differentiated Craft & Collector Fields
+        public string SeriesName { get; set; }
+        public string ObiQuote { get; set; }
+        public bool IsFinished { get; set; }
+
+        // "一书一境" Per-Book Independent Reading Profile
+        public bool HasCustomProfile { get; set; }
+        public bool PrefVertical { get; set; }
+        public bool PrefSinglePage { get; set; }
+        public int PrefThemeIndex { get; set; }
+        public double PrefFontSize { get; set; }
+        public double PrefLineHeightScale { get; set; }
+        public int PrefMarginLevel { get; set; }
+        public bool PrefDarkInvert { get; set; }
+
         public List<BookmarkEntry> Bookmarks { get; set; }
         public List<HighlightEntry> Highlights { get; set; }
 
@@ -298,6 +314,17 @@ namespace BunkoShelf
             AddedUtc = DateTime.UtcNow.ToString("o");
             LastReadUtc = string.Empty;
             PreferredZoom = 1.0;
+            SeriesName = string.Empty;
+            ObiQuote = string.Empty;
+            IsFinished = false;
+            HasCustomProfile = false;
+            PrefVertical = true;
+            PrefSinglePage = false;
+            PrefThemeIndex = 0;
+            PrefFontSize = 17.5;
+            PrefLineHeightScale = 1.85;
+            PrefMarginLevel = 1;
+            PrefDarkInvert = true;
             Bookmarks = new List<BookmarkEntry>();
             Highlights = new List<HighlightEntry>();
         }
@@ -415,6 +442,9 @@ namespace BunkoShelf
         public int ChineseScriptMode { get; set; } // 0=原字, 1=简体, 2=繁体
         public bool DarkInvertFixedPages { get; set; }
         public int TtsRate { get; set; }
+        public string OwnerSealName { get; set; }    // 朱砂藏书印落款（如“藏书”“清斋”）
+        public int DeskLightMode { get; set; }       // 0=无, 1=晨窗斜光, 2=黄昏暖阳, 3=雨夜台灯
+        public int AmbientSoundMode { get; set; }    // 0=静默, 1=纸页翻动声, 2=细雨打窗, 3=深夜书斋
         public bool VerticalLayout { get; set; }
         public bool DemoSeeded { get; set; }
         public int SortMode { get; set; }
@@ -438,6 +468,9 @@ namespace BunkoShelf
             ChineseScriptMode = 0;
             DarkInvertFixedPages = true;
             TtsRate = 0;
+            OwnerSealName = "藏书";
+            DeskLightMode = 1;
+            AmbientSoundMode = 1;
             VerticalLayout = true;
             DemoSeeded = false;
             SortMode = 0;

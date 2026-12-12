@@ -313,9 +313,85 @@ namespace BunkoShelf
                 VerticalAlignment = VerticalAlignment.Bottom
             };
 
-            for (int i = 0; i < rowBooks.Count; i++)
+            int i = 0;
+            while (i < rowBooks.Count)
             {
-                spinesPanel.Children.Add(BuildBookSpineUnit(rowBooks[i], baseBookH, i > 0 ? microGutter : 0.0));
+                string ser = (rowBooks[i].SeriesName ?? string.Empty).Trim();
+                int runEnd = i;
+                if (!string.IsNullOrEmpty(ser))
+                {
+                    while (runEnd + 1 < rowBooks.Count
+                        && string.Equals((rowBooks[runEnd + 1].SeriesName ?? string.Empty).Trim(), ser, StringComparison.OrdinalIgnoreCase))
+                    {
+                        runEnd++;
+                    }
+                }
+
+                if (runEnd > i)
+                {
+                    // Authentic architectural Collector's Slipcase (精装系列书盒 / 函套) around consecutive series volumes
+                    StackPanel boxSpines = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        VerticalAlignment = VerticalAlignment.Bottom
+                    };
+                    double totalMm = 0;
+                    for (int k = i; k <= runEnd; k++)
+                    {
+                        boxSpines.Children.Add(BuildBookSpineUnit(rowBooks[k], baseBookH, k > i ? 1.2 : 0.0));
+                        totalMm += rowBooks[k].ComputePhysicalThicknessMm();
+                    }
+
+                    Color boxFill = _palette.IsDark ? Color.FromRgb(32, 34, 40) : Color.FromRgb(233, 228, 218);
+                    Color boxEdge = _palette.IsDark ? Color.FromRgb(64, 68, 78) : Color.FromRgb(196, 189, 176);
+
+                    Grid slipcaseGrid = new Grid
+                    {
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Margin = new Thickness(i > 0 ? 10.0 : 0.0, 0, 6.0, 0)
+                    };
+
+                    Border boxFrame = new Border
+                    {
+                        Background = ColorUtil.FrozenBrush(boxFill),
+                        BorderBrush = ColorUtil.FrozenBrush(boxEdge),
+                        BorderThickness = new Thickness(3.5, 4.5, 3.5, 3.5),
+                        CornerRadius = new CornerRadius(3, 3, 1, 1),
+                        Padding = new Thickness(2.0, 4.0, 2.0, 0.0),
+                        Child = boxSpines,
+                        ToolTip = string.Format("精装书盒《{0}》 · 收录 {1} 卷 · 总厚 {2:F1} mm", ser, runEnd - i + 1, totalMm)
+                    };
+
+                    Border plaque = new Border
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, -18, 0, 0),
+                        Padding = new Thickness(7, 1.5, 7, 1.5),
+                        CornerRadius = new CornerRadius(3),
+                        Background = ColorUtil.FrozenBrush(_palette.IsDark ? Color.FromRgb(38, 40, 47) : Color.FromRgb(248, 245, 238)),
+                        BorderBrush = ColorUtil.FrozenBrush(boxEdge),
+                        BorderThickness = new Thickness(0.8),
+                        IsHitTestVisible = false,
+                        Child = new TextBlock
+                        {
+                            Text = string.Format("{0} · {1}卷", ser.Length > 10 ? ser.Substring(0, 9) + "…" : ser, runEnd - i + 1),
+                            FontFamily = new FontFamily("Noto Serif SC, Segoe UI Variable Text"),
+                            FontSize = 9.5,
+                            Foreground = ColorUtil.FrozenBrush(_palette.SecondaryInk)
+                        }
+                    };
+
+                    slipcaseGrid.Children.Add(boxFrame);
+                    slipcaseGrid.Children.Add(plaque);
+                    spinesPanel.Children.Add(slipcaseGrid);
+                    i = runEnd + 1;
+                }
+                else
+                {
+                    spinesPanel.Children.Add(BuildBookSpineUnit(rowBooks[i], baseBookH, i > 0 ? microGutter : 0.0));
+                    i++;
+                }
             }
             rowStack.Children.Add(spinesPanel);
 
@@ -685,21 +761,23 @@ namespace BunkoShelf
 
             string prog = book.IsMissing
                 ? "　·　原文件缺失（点击重新定位）"
-                : (book.ReadingProgress >= 0.995
-                    ? "　·　已读完"
+                : ((book.IsFinished || book.ReadingProgress >= 0.985)
+                    ? "　·　[阅毕]"
                     : (book.ReadingProgress > 0.005 ? string.Format("　·　已读 {0:P0}", book.ReadingProgress) : string.Empty));
             string fmt = string.IsNullOrWhiteSpace(book.Format) ? "EPUB" : book.Format.ToUpperInvariant();
             string pub = string.IsNullOrWhiteSpace(book.Publisher) ? "轻文库" : book.Publisher;
             string pubAndFmt = pub.IndexOf(fmt, StringComparison.OrdinalIgnoreCase) >= 0
                 ? pub
                 : string.Format("{0} · {1}", pub, fmt);
-            _museumCaption.Text = string.Format("《{0}》　{1} 著　·　{2}　·　{3} 页 / {4:F1} mm{5}",
+            string obiExtra = string.IsNullOrWhiteSpace(book.ObiQuote) ? string.Empty : string.Format("　·　「{0}」", book.ObiQuote.Trim());
+            _museumCaption.Text = string.Format("《{0}》　{1} 著　·　{2}　·　{3} 页 / {4:F1} mm{5}{6}",
                 book.Title,
                 string.IsNullOrWhiteSpace(book.Author) ? "佚名" : book.Author,
                 pubAndFmt,
                 book.PageCount,
                 book.ComputePhysicalThicknessMm(),
-                prog);
+                prog,
+                obiExtra);
 
             DoubleAnimation fadeIn = new DoubleAnimation
             {
