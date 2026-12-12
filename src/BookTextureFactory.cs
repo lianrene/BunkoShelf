@@ -721,18 +721,21 @@ namespace BunkoShelf
         {
             if (theme == ReaderTheme.PaperWhite) return Color.FromRgb(251, 249, 244);
             if (theme == ReaderTheme.QuietNight) return Color.FromRgb(29, 31, 36);
+            if (theme == ReaderTheme.SageMist) return Color.FromRgb(229, 236, 228);
             return Color.FromRgb(242, 234, 223);
         }
 
         public static Color GetInkColor(ReaderTheme theme)
         {
             if (theme == ReaderTheme.QuietNight) return Color.FromRgb(214, 211, 203);
+            if (theme == ReaderTheme.SageMist) return Color.FromRgb(33, 40, 35);
             return Color.FromRgb(35, 33, 30);
         }
 
         public static Color GetMutedColor(ReaderTheme theme)
         {
             if (theme == ReaderTheme.QuietNight) return Color.FromRgb(138, 141, 150);
+            if (theme == ReaderTheme.SageMist) return Color.FromRgb(104, 118, 108);
             return Color.FromRgb(122, 116, 107);
         }
 

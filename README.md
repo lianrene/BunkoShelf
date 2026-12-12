@@ -6,9 +6,9 @@
 [![License](https://img.shields.io/badge/License-MIT-A31F34?style=flat-square)](./LICENSE)
 
 **轻书柜（BunkoShelf）** 是一款专为轻小说与文库本打造的 **Windows 原生 3D 多格式电子书架与阅读器**。  
-采用纯 C#、Windows 内置 .NET Framework 4.x WPF 与原生 Direct2D PDF 引擎编写，**零第三方依赖**，编译为单文件（约 290 KB），开箱即用。
+采用纯 C#、Windows 内置 .NET Framework 4.x WPF 与原生 Direct2D PDF 引擎编写，**零第三方依赖**，编译为单文件（约 350 KB），开箱即用。
 
-> A zero-dependency, native Windows WPF 3D multi-format bookshelf and Japanese bunkobon reader (EPUB / TXT / PDF / MOBI / AZW3 / DOCX / MD / HTML / FB2 / CBZ / ZIP) featuring tactile 3D book pull-out & curved page-turn physics, authentic vertical right-to-left typography with Ruby (furigana), and a single ~290 KB executable.
+> A zero-dependency, native Windows WPF 3D multi-format bookshelf and Japanese bunkobon reader (EPUB / TXT / PDF / MOBI / AZW3 / DOCX / MD / HTML / FB2 / CBZ / ZIP) featuring tactile 3D book pull-out & curved page-turn physics, authentic vertical right-to-left typography with Ruby (furigana), smooth font/page zoom, highlights & notes, native TTS read-aloud, and a single ~350 KB executable.
 
 ![轻书柜 · 昼间素宣画廊](docs/screenshots/gallery-daylight.png)
 
@@ -25,11 +25,13 @@
 - **无缝抽出鉴赏**：基于 WPF `Viewport3D` 与 22° 长焦透视相机，点击任意书脊即从原位抽出悬浮展示，右侧呈现无边框杂志风规格信息（页数、书脊纸厚、阅读进度与简介），支持在线编辑书目元数据、封面图片、书脊风格与配色。
 - **拟真翻页物理**：还原日系文库本 **右开（右開き）** 铰链翻盖，阅读翻页使用 28 段双面曲面网格与动态投射阴影，流畅呈现纸张弯曲与正反面透显效果。
 
-### 3. 地道文库本排版与阅读器
-- **日系竖排右开**：内置原生竖排分页引擎，支持竖排字形映射、角标点（`。，、`）、**纵中横**（两位数字与 `！？`）、长西文 90° 旋转、避头尾禁则及 **Ruby（振り仮名）注音**。
-- **现代横排两端对齐**：支持 **双页对开 / 单页专注** 自由切换，同样完整渲染 Ruby 注音。
-- **跨重排锚点定位**：调整字号、切换字体（宋体 / 黑体 / 楷体）、切换横竖排或缩放窗口时自动保位，不丢阅读进度。
-- **细节与工具**：随进度动态变化的左右叠纸厚度、全屏插画灯箱（LRU 懒解码）、目录抽屉、书签（`Ctrl+D`）、全文检索（`Ctrl+F`）、全屏模式（`F11`）及 3 款纸色主题（宣白 / 暖米 / 墨夜）。
+### 3. 地道文库本排版与专业级阅读器
+- **日系竖排右开 & 现代横排两端对齐**：支持竖排字形映射、角标点、纵中横、长西文 90° 旋转、避头尾禁则、Ruby（振り仮名）注音，以及 **双页对开 / 单页专注** 自由切换。
+- **全格式自由缩放（字号 + 高清页面缩放）**：
+  - 流式书籍支持 **`12 – 36 pt`** 大跨度字号无级滑块与 **`Ctrl + 滚轮`** / `Ctrl + +/-/0` 快捷缩放、行距/栏距三档、页边距三档、字重增强、**宋体 / 黑体 / 楷体 / 仿宋 + 本机任意系统字体**，以及基于 Windows `LCMapStringEx` 的实时 **简繁一键转换**。
+  - **PDF / CBZ / 扫描图像版 EPUB** 自动识别为图像版式书籍，直接启用 **`80% – 300%` 高清页面无级缩放 + 鼠标拖拽平移**，并在墨夜模式下支持 **扫描/PDF 护眼反色**（暖暗炭底 + 柔银字色）。
+- **划词高亮、批注与导出**：正文支持鼠标划词复制（`Ctrl+C`）、赤陶/琥珀/苔藓三色和纸高亮划线与内联批注；三栏抽屉（**目录 + 关键词筛选 / 书签 / 笔记**）支持一键导出 Markdown 笔记。
+- **完整阅读辅助**：4 款矿物和纸色卡（**宣白 / 暖米 / 青瓷护眼 / 墨夜**）、点击底栏页码直达（`Ctrl+G`）、章节快切（`[` / `]`）、跳转位置历史回退（`Alt+←/→`）、原生 Windows SAPI5 **语音听书朗读（`F5`）**、**自动翻页（`A`）**、阅读时长与剩余时间统计，以及全屏彩插灯箱（LRU 懒解码）。
 
 ### 4. 原生多格式全兼容（零外部依赖）
 - **流式电子书**：完整支持 **EPUB 2/3**、**TXT**（自动识别 UTF-8 / GB18030 / GBK / Big5 / Shift-JIS / UTF-16 防乱码、智能分章、支持青空/なろう `｜漢字《かんじ》` 注音与同目录封面）、**MOBI / AZW / AZW3 / KF8 / PRC**（纯 C# PalmDB + PalmDOC LZ77 解压、KF8 `BOUNDARY`、EXTH 元数据封面、`recindex`/`kindle:embed` 插画，以及清晰的 DRM 保护提示）、**DOCX**（OpenXML 标题分章、`<w:ruby>` 振假名、按需解码内嵌插画）、**Markdown**（YAML Frontmatter 与本地插画）、**HTML / XHTML**（`<ruby>` 与 Base64/相对插画）、**FB2**（FictionBook 2 XML 与内嵌封面插画）。
@@ -73,7 +75,7 @@ cd BunkoShelf
 .\build.ps1
 ```
 
-编译完成后将生成 `dist\BunkoShelf.exe`（约 290 KB），直接运行即可：
+编译完成后将生成 `dist\BunkoShelf.exe`（约 350 KB），直接运行即可：
 
 ```powershell
 .\dist\BunkoShelf.exe
@@ -94,9 +96,14 @@ cd BunkoShelf
 | 阅读器 | `Space` / `PgDn` / `↓` / 滚轮向下 | 翻至下一页（对开） |
 | 阅读器 | `PgUp` / `↑` / 滚轮向上 | 翻至上一页（对开） |
 | 阅读器 | `←` / `→` | 翻页（竖排右开模式自动反向适配） |
-| 阅读器 | `Ctrl + F` | 打开书内全文检索 |
-| 阅读器 | `Ctrl + D` | 添加 / 取消当前页书签 |
-| 阅读器 | `Esc` | 依次关闭插画灯箱 / 搜索 / 目录与设置面板 / 返回书架 |
+| 阅读器 | `Ctrl + 滚轮` / `Ctrl + / −` | 放大或缩小字号（PDF / 扫描书为高清页面缩放） |
+| 阅读器 | `Ctrl + Shift + 滚轮` / `Ctrl + 0` | 任意书籍画幅缩放（80%–300%）/ 一键复原 |
+| 阅读器 | `Ctrl + ← / →` 或 `[` / `]` | 快速切换上一章 / 下一章 |
+| 阅读器 | `Alt + ← / →` | 返回跳转前原位 / 前进 |
+| 阅读器 | `Ctrl + G` | 弹出页码直达输入框 |
+| 阅读器 | `Ctrl + F` / `Ctrl + D` / `Ctrl + C` | 全书搜索 / 添加取消书签 / 复制划词 |
+| 阅读器 | `F5` / `A` / `F1` | 语音听书朗读 / 自动翻页 / 快捷键一览 |
+| 阅读器 | `Esc` | 依次关闭插画灯箱 / 浮层 / 复原缩放 / 返回书架 |
 
 ---
 
@@ -110,8 +117,9 @@ BunkoShelf/
 │   ├── MainWindow.cs             # 主窗口、无边框顶栏、3D 鉴赏编辑面板与流程调度
 │   ├── BookshelfView.cs          # 「无书柜」画廊书脊墙与拖拽排序
 │   ├── Book3DStage.cs            # WPF Viewport3D 舞台、取书动画与 28 段曲面翻页
-│   ├── ReaderView.cs             # 阅读器视图、叠纸边缘、目录/书签/搜索与插画灯箱
-│   ├── BookPaginator.cs          # 竖排右开 / 横排两端对齐排版引擎、固定版式渲染与 Ruby 注音
+│   ├── ReaderView.cs             # 阅读器视图、缩放平移画布、划词批注、Aa 面板、听书与自动翻页
+│   ├── ReaderTools.cs            # 简繁转换（LCMapStringEx）、墨夜反色滤镜、SAPI5 听书与笔记导出
+│   ├── BookPaginator.cs          # 竖排右开 / 横排精排引擎、划词命中检测、高亮渲染与固定版式缩放
 │   ├── BookTextureFactory.cs     # 书脊/封面/腰封纹理与矢量应用图标生成
 │   ├── BookImporter.cs           # 多格式统一导入路由与文件魔数兜底识别
 │   ├── EpubParser.cs             # EPUB 2/3 解析器（OPF、NCX/NAV 目录、XHTML 与插画）

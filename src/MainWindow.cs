@@ -223,17 +223,16 @@ namespace BunkoShelf
 
             // Layer 1: Stacked Page-Block Reader View (spans full window, shares single 48px caption bar!)
             _readerView = new ReaderView();
-            _readerView.ConfigurePreferences(
-                (ReaderTheme)_library.State.ReaderThemeIndex,
-                _library.State.ReaderFontSize,
-                _library.State.ReaderFontIndex,
-                _library.State.VerticalLayout);
+            _readerView.ConfigureExtendedPreferences(_library.State);
             _readerView.CloseRequested += OnReaderCloseRequested;
             _readerView.PageFlipRequested += OnReaderPageFlipRequested;
             _readerView.InterruptFlipRequested += delegate { _stage3D.InterruptSingleFlipIfActive(); };
             _readerView.ProgressChanged += OnReaderProgressChanged;
             _readerView.BookmarksChanged += delegate { _library.SaveState(); };
+            _readerView.HighlightsChanged += delegate { _library.SaveState(); };
+            _readerView.ReadTimeUpdated += delegate { _library.RequestSave(); };
             _readerView.SettingsChanged += OnReaderSettingsChanged;
+            _readerView.ExtendedSettingsChanged += OnReaderExtendedSettingsChanged;
             _readerView.FullscreenToggleRequested += ToggleFullscreen;
             _stageRoot.Children.Add(_readerView);
 
@@ -758,6 +757,7 @@ namespace BunkoShelf
         {
             SaveWindowBounds();
             _library.SaveState();
+            _readerView.DisposeResources();
             BookResourceCache.DisposeAll();
         }
 
@@ -1064,7 +1064,9 @@ namespace BunkoShelf
             {
                 ReaderTheme rt = (ReaderTheme)_library.State.ReaderThemeIndex;
                 bool night = rt == ReaderTheme.QuietNight;
-                Color bg = night ? Color.FromRgb(22, 23, 26) : (rt == ReaderTheme.PaperWhite ? Color.FromRgb(244, 241, 234) : Color.FromRgb(234, 226, 214));
+                Color bg = night ? Color.FromRgb(22, 23, 26)
+                    : (rt == ReaderTheme.SageMist ? Color.FromRgb(218, 227, 217)
+                    : (rt == ReaderTheme.PaperWhite ? Color.FromRgb(244, 241, 234) : Color.FromRgb(234, 226, 214)));
                 _windowFrame.Background = ColorUtil.FrozenBrush(bg);
                 SetWindowControlStroke(night ? Color.FromRgb(214, 211, 203) : Color.FromRgb(35, 33, 30));
             }
@@ -1138,9 +1140,12 @@ namespace BunkoShelf
 
             _specPagesVal.Text = string.Format("{0}", book.PageCount);
             _specThickVal.Text = string.Format("{0:F1} mm", book.ComputePhysicalThicknessMm());
-            _specProgVal.Text = book.ReadingProgress >= 0.995
+            string progBase = book.ReadingProgress >= 0.995
                 ? "已读完"
                 : (book.ReadingProgress > 0.005 ? string.Format("{0:P0}", book.ReadingProgress) : "未阅");
+            _specProgVal.Text = book.TotalReadSeconds >= 60
+                ? string.Format("{0} · {1}", progBase, NotesExporter.FormatDuration(book.TotalReadSeconds))
+                : progBase;
 
             _specDesc.Text = string.IsNullOrWhiteSpace(book.Description)
                 ? "点击书封或按钮，即可翻页进入文库本阅读空间。"
@@ -1296,6 +1301,27 @@ namespace BunkoShelf
             _library.State.ReaderFontSize = fontSize;
             _library.State.ReaderFontIndex = fontIndex;
             _library.State.VerticalLayout = isVertical;
+            _library.SaveState();
+            if (_readerView.Visibility == Visibility.Visible)
+            {
+                UpdateHeaderVisibilityForReader(true);
+            }
+        }
+
+        private void OnReaderExtendedSettingsChanged(LibraryState snap)
+        {
+            if (snap == null) return;
+            _library.State.ReaderThemeIndex = snap.ReaderThemeIndex;
+            _library.State.ReaderFontSize = snap.ReaderFontSize;
+            _library.State.ReaderFontIndex = snap.ReaderFontIndex;
+            _library.State.ReaderLineHeightScale = snap.ReaderLineHeightScale;
+            _library.State.ReaderMarginLevel = snap.ReaderMarginLevel;
+            _library.State.ReaderBoldText = snap.ReaderBoldText;
+            _library.State.ReaderCustomFontFamily = snap.ReaderCustomFontFamily ?? string.Empty;
+            _library.State.ChineseScriptMode = snap.ChineseScriptMode;
+            _library.State.DarkInvertFixedPages = snap.DarkInvertFixedPages;
+            _library.State.TtsRate = snap.TtsRate;
+            _library.State.VerticalLayout = snap.VerticalLayout;
             _library.SaveState();
             if (_readerView.Visibility == Visibility.Visible)
             {
@@ -1686,10 +1712,26 @@ namespace BunkoShelf
                 else if (step == 4)
                 {
                     _readerView.SetVerticalLayout(false);
+                    _readerView.SetFontSize(24.0, false);
                     _readerView.ShowAaPopoverForCheck(true);
                     UpdateLayout();
-                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05_horizontal_justified_aa.png"));
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05_horizontal_largefont_aa.png"));
                     _readerView.ShowAaPopoverForCheck(false);
+
+                    _readerView.SetThemeForCheck(ReaderTheme.SageMist);
+                    _readerView.SetFontSize(17.5, false);
+                    _readerView.ShowDrawerTabForCheck(0, true);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05b_sage_toc_search.png"));
+                    _readerView.ShowDrawerTabForCheck(0, false);
+
+                    _readerView.SetThemeForCheck(ReaderTheme.QuietNight);
+                    _readerView.SetZoomScale(1.45, true);
+                    UpdateLayout();
+                    Program.SaveVisualPng(_windowFrame, w, h, Path.Combine(outDir, "05c_night_zoom145.png"));
+
+                    _readerView.ResetZoomAndPan(false);
+                    _readerView.SetThemeForCheck(ReaderTheme.PaperWhite);
                     _readerView.SetVerticalLayout(true);
                     OnReaderCloseRequested();
                     timer.Interval = TimeSpan.FromMilliseconds(1200);

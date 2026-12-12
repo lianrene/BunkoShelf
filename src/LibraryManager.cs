@@ -72,11 +72,18 @@ namespace BunkoShelf
                     b.Format = string.IsNullOrEmpty(ext) ? "EPUB" : ext;
                 }
                 if (b.Bookmarks == null) b.Bookmarks = new List<BookmarkEntry>();
+                if (b.Highlights == null) b.Highlights = new List<HighlightEntry>();
+                if (b.PreferredZoom < 0.7 || b.PreferredZoom > 3.2) b.PreferredZoom = 1.0;
                 if (b.FileHash == null) b.FileHash = string.Empty;
                 // Never silently delete a record (and its reading progress) just because the file moved.
                 b.IsMissing = string.IsNullOrEmpty(b.EpubPath) || !File.Exists(b.EpubPath);
                 if (!string.IsNullOrEmpty(b.CoverCachePath) && !File.Exists(b.CoverCachePath)) b.CoverCachePath = string.Empty;
             }
+            if (loaded.ReaderFontSize < 12.0 || loaded.ReaderFontSize > 36.0) loaded.ReaderFontSize = 17.5;
+            if (loaded.ReaderLineHeightScale < 1.35 || loaded.ReaderLineHeightScale > 2.4) loaded.ReaderLineHeightScale = 1.85;
+            if (loaded.ReaderMarginLevel < 0 || loaded.ReaderMarginLevel > 2) loaded.ReaderMarginLevel = 1;
+            if (loaded.ReaderCustomFontFamily == null) loaded.ReaderCustomFontFamily = string.Empty;
+            if (loaded.ChineseScriptMode < 0 || loaded.ChineseScriptMode > 2) loaded.ChineseScriptMode = 0;
             State = loaded;
         }
 

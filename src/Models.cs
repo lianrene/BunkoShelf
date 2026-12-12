@@ -103,7 +103,13 @@ namespace BunkoShelf
         public IFixedPageProvider FixedPageProvider { get; set; }
         public Func<string, byte[]> RawImageLoader { get; set; }
 
-        // Lazily decoded illustration LRU (images are no longer all loaded into memory at parse time)
+        /// <summary>True for PDF, CBZ, Image-ZIP, and scanned-image EPUBs where pages are primarily images.</summary>
+        public bool IsImageDominantBook
+        {
+            get { return IsFixedPageBook || (TotalIllustrations >= 3 && TotalChars < TotalIllustrations * 25); }
+        }
+
+        // Lazily decoded illustration LRU (keyed by "imageKey|capPx" so zoomed scans re-decode cleanly!)
         private readonly Dictionary<string, BitmapSource> _bitmapCache = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
         private readonly LinkedList<string> _bitmapLru = new LinkedList<string>();
         private const int MaxDecodedIllustrations = 14;
@@ -149,19 +155,26 @@ namespace BunkoShelf
 
         public BitmapSource GetIllustration(string key)
         {
+            return GetIllustration(key, 1800);
+        }
+
+        public BitmapSource GetIllustration(string key, int maxDim)
+        {
             if (string.IsNullOrEmpty(key)) return null;
+            int cap = maxDim <= 1800 ? 1800 : (maxDim <= 2600 ? 2600 : 3400);
+            string cacheKey = key + "|" + cap;
             BitmapSource bmp;
-            if (_bitmapCache.TryGetValue(key, out bmp))
+            if (_bitmapCache.TryGetValue(cacheKey, out bmp))
             {
-                _bitmapLru.Remove(key);
-                _bitmapLru.AddFirst(key);
+                _bitmapLru.Remove(cacheKey);
+                _bitmapLru.AddFirst(cacheKey);
                 return bmp;
             }
 
             byte[] raw = GetRawIllustrationBytes(key);
-            bmp = raw != null ? BookTextureFactory.DecodeBitmapCapped(raw, 1800) : null;
-            _bitmapCache[key] = bmp;
-            _bitmapLru.AddFirst(key);
+            bmp = raw != null ? BookTextureFactory.DecodeBitmapCapped(raw, cap) : null;
+            _bitmapCache[cacheKey] = bmp;
+            _bitmapLru.AddFirst(cacheKey);
             while (_bitmapLru.Count > MaxDecodedIllustrations)
             {
                 string last = _bitmapLru.Last.Value;
@@ -203,6 +216,34 @@ namespace BunkoShelf
         }
     }
 
+    public class HighlightEntry
+    {
+        public string Id { get; set; }
+        public int ChapterIndex { get; set; }
+        public int BlockIndex { get; set; }
+        public int StartOffset { get; set; }
+        public int EndOffset { get; set; }
+        public string Quote { get; set; }
+        public string Note { get; set; }
+        public int ColorIndex { get; set; } // 0 = 赤陶印泥, 1 = 暖琥珀, 2 = 苔藓青
+        public string ChapterTitle { get; set; }
+        public string CreatedUtc { get; set; }
+
+        public HighlightEntry()
+        {
+            Id = Guid.NewGuid().ToString("N").Substring(0, 10);
+            Quote = string.Empty;
+            Note = string.Empty;
+            ChapterTitle = string.Empty;
+            CreatedUtc = DateTime.UtcNow.ToString("o");
+        }
+
+        public ReadingAnchor StartAnchor()
+        {
+            return new ReadingAnchor(ChapterIndex, BlockIndex, StartOffset);
+        }
+    }
+
     public class BookItem
     {
         public string Id { get; set; }
@@ -230,7 +271,10 @@ namespace BunkoShelf
         public double HeightFactor { get; set; }
         public string AddedUtc { get; set; }
         public string LastReadUtc { get; set; }
+        public int TotalReadSeconds { get; set; }
+        public double PreferredZoom { get; set; }
         public List<BookmarkEntry> Bookmarks { get; set; }
+        public List<HighlightEntry> Highlights { get; set; }
 
         [ScriptIgnore]
         public bool IsMissing { get; set; }
@@ -253,7 +297,9 @@ namespace BunkoShelf
             HeightFactor = 1.0;
             AddedUtc = DateTime.UtcNow.ToString("o");
             LastReadUtc = string.Empty;
+            PreferredZoom = 1.0;
             Bookmarks = new List<BookmarkEntry>();
+            Highlights = new List<HighlightEntry>();
         }
 
         public double ComputeShelfThicknessDip()
@@ -294,7 +340,8 @@ namespace BunkoShelf
     {
         PaperWhite = 0, // 宣白 #FBF9F4
         WarmBunko = 1,  // 暖米 #F2EADF
-        QuietNight = 2  // 墨夜 #1D1F24
+        QuietNight = 2, // 墨夜 #1D1F24
+        SageMist = 3    // 青瓷 #E5ECE4 (低饱和矿物护眼纸色)
     }
 
     public enum ShelfSortMode
@@ -361,6 +408,13 @@ namespace BunkoShelf
         public int ReaderThemeIndex { get; set; }
         public int ReaderFontIndex { get; set; }
         public double ReaderFontSize { get; set; }
+        public double ReaderLineHeightScale { get; set; }
+        public int ReaderMarginLevel { get; set; } // 0=宽版, 1=标准, 2=文库
+        public bool ReaderBoldText { get; set; }
+        public string ReaderCustomFontFamily { get; set; }
+        public int ChineseScriptMode { get; set; } // 0=原字, 1=简体, 2=繁体
+        public bool DarkInvertFixedPages { get; set; }
+        public int TtsRate { get; set; }
         public bool VerticalLayout { get; set; }
         public bool DemoSeeded { get; set; }
         public int SortMode { get; set; }
@@ -377,6 +431,13 @@ namespace BunkoShelf
             ReaderThemeIndex = 0;
             ReaderFontIndex = 0;
             ReaderFontSize = 17.5;
+            ReaderLineHeightScale = 1.85;
+            ReaderMarginLevel = 1;
+            ReaderBoldText = false;
+            ReaderCustomFontFamily = string.Empty;
+            ChineseScriptMode = 0;
+            DarkInvertFixedPages = true;
+            TtsRate = 0;
             VerticalLayout = true;
             DemoSeeded = false;
             SortMode = 0;

@@ -47,20 +47,22 @@ namespace BunkoShelf
             lock (_sync)
             {
                 if (_doc == null) return null;
+                int bucketPx = targetPixelWidth <= 1100 ? 1100 : (targetPixelWidth <= 1800 ? 1800 : 2800);
+                int cacheKey = pageIndex * 10000 + bucketPx;
                 BitmapSource cached;
-                if (_cache.TryGetValue(pageIndex, out cached))
+                if (_cache.TryGetValue(cacheKey, out cached))
                 {
-                    _lru.Remove(pageIndex);
-                    _lru.AddFirst(pageIndex);
+                    _lru.Remove(cacheKey);
+                    _lru.AddFirst(cacheKey);
                     return cached;
                 }
 
-                byte[] png = PdfBookParser.RenderPdfPagePng(_doc, (uint)pageIndex, Math.Max(640, Math.Min(1800, targetPixelWidth)));
-                BitmapSource bmp = png != null ? BookTextureFactory.DecodeBitmapCapped(png, 1800) : null;
+                byte[] png = PdfBookParser.RenderPdfPagePng(_doc, (uint)pageIndex, bucketPx);
+                BitmapSource bmp = png != null ? BookTextureFactory.DecodeBitmapCapped(png, bucketPx) : null;
                 if (bmp != null)
                 {
-                    _cache[pageIndex] = bmp;
-                    _lru.AddFirst(pageIndex);
+                    _cache[cacheKey] = bmp;
+                    _lru.AddFirst(cacheKey);
                     while (_lru.Count > MaxCachedPages)
                     {
                         int oldest = _lru.Last.Value;
@@ -291,20 +293,22 @@ namespace BunkoShelf
             if (pageIndex < 0 || pageIndex >= _entryNames.Count) return null;
             lock (_sync)
             {
+                int cap = Math.Max(1400, Math.Min(3200, targetPixelWidth));
+                int cacheKey = pageIndex * 10000 + (cap <= 1800 ? 1800 : 3200);
                 BitmapSource cached;
-                if (_cache.TryGetValue(pageIndex, out cached))
+                if (_cache.TryGetValue(cacheKey, out cached))
                 {
-                    _lru.Remove(pageIndex);
-                    _lru.AddFirst(pageIndex);
+                    _lru.Remove(cacheKey);
+                    _lru.AddFirst(cacheKey);
                     return cached;
                 }
 
                 byte[] raw = EpubParser.ReadEntryBytesFromFile(_zipPath, _entryNames[pageIndex]);
-                BitmapSource bmp = raw != null ? BookTextureFactory.DecodeBitmapCapped(raw, Math.Max(1200, targetPixelWidth)) : null;
+                BitmapSource bmp = raw != null ? BookTextureFactory.DecodeBitmapCapped(raw, cap) : null;
                 if (bmp != null)
                 {
-                    _cache[pageIndex] = bmp;
-                    _lru.AddFirst(pageIndex);
+                    _cache[cacheKey] = bmp;
+                    _lru.AddFirst(cacheKey);
                     while (_lru.Count > MaxCachedPages)
                     {
                         int oldest = _lru.Last.Value;

@@ -55,9 +55,61 @@ namespace BunkoShelf
         public double Extent;
     }
 
+    public class TypographyOptions
+    {
+        public double LineHeightScale;
+        public int MarginLevel;
+        public bool BoldText;
+        public string CustomFontFamily;
+        public int ScriptMode;
+
+        public TypographyOptions()
+        {
+            LineHeightScale = 1.85;
+            MarginLevel = 1;
+            BoldText = false;
+            CustomFontFamily = string.Empty;
+            ScriptMode = 0;
+        }
+    }
+
+    public struct TextHit
+    {
+        public bool Valid;
+        public int PageIndex;
+        public int ChapterIndex;
+        public int BlockIndex;
+        public int Offset;
+        public Rect Bounds;
+
+        public ReadingAnchor ToAnchor()
+        {
+            return new ReadingAnchor(ChapterIndex, BlockIndex, Offset);
+        }
+    }
+
+    public class PageRenderOverlay
+    {
+        public IList<HighlightEntry> Highlights;
+        public bool HasSelection;
+        public ReadingAnchor SelStart;
+        public ReadingAnchor SelEnd;
+        public string SearchQuery;
+        public bool DarkInvertImages;
+        public double ZoomScale;
+
+        public PageRenderOverlay()
+        {
+            DarkInvertImages = true;
+            ZoomScale = 1.0;
+        }
+    }
+
     public class PageElement
     {
         public PageElementKind Kind;
+        public int BlockIndex;
+        public int PrefixLen;
         public string Text;
         public string ImageKey;
         public double X;
@@ -99,6 +151,7 @@ namespace BunkoShelf
         public int FontIndex { get; private set; }
         public bool IsVertical { get; private set; }
         public double PixelsPerDip { get; private set; }
+        public TypographyOptions Options { get; private set; }
 
         private readonly Dictionary<char, double> _bodyWidthCache;
         private readonly Dictionary<char, double> _headingWidthCache;
@@ -114,23 +167,33 @@ namespace BunkoShelf
             FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
         public PaginatedBook(ParsedEpub epub, double pageWidth, double pageHeight, double fontSize, int fontIndex, bool isVertical, double pixelsPerDip)
+            : this(epub, pageWidth, pageHeight, fontSize, fontIndex, isVertical, pixelsPerDip, null)
+        {
+        }
+
+        public PaginatedBook(ParsedEpub epub, double pageWidth, double pageHeight, double fontSize, int fontIndex, bool isVertical, double pixelsPerDip, TypographyOptions options)
         {
             Epub = epub;
             PageWidth = pageWidth;
             PageHeight = pageHeight;
-            FontSize = fontSize;
+            FontSize = Math.Max(11.0, Math.Min(38.0, fontSize));
             FontIndex = fontIndex;
             IsVertical = isVertical;
             PixelsPerDip = pixelsPerDip >= 0.75 ? pixelsPerDip : 1.0;
+            Options = options ?? new TypographyOptions();
+            if (Options.LineHeightScale < 1.35 || Options.LineHeightScale > 2.45) Options.LineHeightScale = 1.85;
+            if (Options.MarginLevel < 0 || Options.MarginLevel > 2) Options.MarginLevel = 1;
 
             Pages = new List<RenderedPageData>();
             ChapterStartPage = new Dictionary<int, int>();
             _bodyWidthCache = new Dictionary<char, double>(256);
             _headingWidthCache = new Dictionary<char, double>(128);
 
-            string fam = GetReadingFontFamily(fontIndex);
-            _bodyTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-            _headingTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            string fam = GetReadingFontFamily(fontIndex, Options.CustomFontFamily);
+            FontWeight bodyWeight = Options.BoldText ? FontWeights.SemiBold : FontWeights.Normal;
+            FontWeight headWeight = Options.BoldText ? FontWeights.Bold : FontWeights.SemiBold;
+            _bodyTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, bodyWeight, FontStretches.Normal);
+            _headingTypeface = new Typeface(new FontFamily(fam), FontStyles.Normal, headWeight, FontStretches.Normal);
 
             if (Epub != null && Epub.IsFixedPageBook && Epub.FixedPageProvider != null)
             {
@@ -201,15 +264,50 @@ namespace BunkoShelf
 
         public static string GetReadingFontFamily(int fontIndex)
         {
+            return GetReadingFontFamily(fontIndex, null);
+        }
+
+        public static string GetReadingFontFamily(int fontIndex, string customFamily)
+        {
+            if (!string.IsNullOrWhiteSpace(customFamily))
+            {
+                return customFamily.Trim() + ", Noto Serif SC, Microsoft YaHei UI";
+            }
             if (fontIndex == 1) return "Noto Sans SC, Segoe UI Variable Text, Microsoft YaHei UI";
             if (fontIndex == 2) return "STKaiti, KaiTi, Noto Serif SC, SimSun";
+            if (fontIndex == 3) return "STFangsong, FangSong, Noto Serif SC, SimSun";
             return "Noto Serif SC, Georgia, Palatino Linotype, STSong, SimSun";
         }
 
         public BitmapSource GetImage(string key)
         {
+            return GetImage(key, 1800);
+        }
+
+        public BitmapSource GetImage(string key, int maxDim)
+        {
             if (string.IsNullOrEmpty(key) || Epub == null) return null;
-            return Epub.GetIllustration(key);
+            return Epub.GetIllustration(key, maxDim);
+        }
+
+        private string ApplyScript(string text)
+        {
+            if (Options == null || Options.ScriptMode == 0 || string.IsNullOrEmpty(text)) return text;
+            return ChineseScriptConverter.Convert(text, Options.ScriptMode);
+        }
+
+        private double GetMarginFactor(bool vertical)
+        {
+            int lvl = Options != null ? Options.MarginLevel : 1;
+            if (vertical)
+            {
+                if (lvl == 0) return 0.072;
+                if (lvl == 2) return 0.155;
+                return 0.11;
+            }
+            if (lvl == 0) return 0.082;
+            if (lvl == 2) return 0.185;
+            return 0.135;
         }
 
         #region Anchors (position ↔ page mapping)
@@ -285,6 +383,201 @@ namespace BunkoShelf
             double dw = iw * scale;
             double dh = ih * scale;
             return new Rect(el.X + (el.Width - dw) * 0.5, el.Y + (el.Height - dh) * 0.5, dw, dh);
+        }
+
+        /// <summary>Hit-tests a page-local DIP coordinate to the closest text glyph for selection &amp; notes.</summary>
+        public TextHit HitTestChar(int pageIndex, Point pt)
+        {
+            TextHit none = new TextHit { Valid = false };
+            if (pageIndex < 0 || pageIndex >= Pages.Count) return none;
+            RenderedPageData page = Pages[pageIndex];
+            if (page.Elements == null || page.Elements.Count == 0) return none;
+
+            TextHit best = none;
+            double bestDistSq = double.MaxValue;
+
+            foreach (PageElement el in page.Elements)
+            {
+                if (el.Kind == PageElementKind.VerticalColumn && el.Cells != null)
+                {
+                    double halfW = Math.Max(10.0, el.FontSize * 0.62);
+                    foreach (VerticalCell c in el.Cells)
+                    {
+                        if (c.Src < 0 || c.Kind == VerticalTokenKind.BlankSpace) continue;
+                        Rect r = new Rect(el.X - halfW, c.Y, halfW * 2.0, Math.Max(8.0, c.CellSize));
+                        if (r.Contains(pt))
+                        {
+                            return new TextHit
+                            {
+                                Valid = true,
+                                PageIndex = pageIndex,
+                                ChapterIndex = page.ChapterIndex,
+                                BlockIndex = el.BlockIndex,
+                                Offset = c.Src,
+                                Bounds = r
+                            };
+                        }
+                        double cx = el.X;
+                        double cy = c.Y + c.CellSize * 0.5;
+                        double dx = pt.X - cx;
+                        double dy = pt.Y - cy;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestDistSq)
+                        {
+                            bestDistSq = d2;
+                            best = new TextHit
+                            {
+                                Valid = true,
+                                PageIndex = pageIndex,
+                                ChapterIndex = page.ChapterIndex,
+                                BlockIndex = el.BlockIndex,
+                                Offset = c.Src,
+                                Bounds = r
+                            };
+                        }
+                    }
+                }
+                else if (el.Kind == PageElementKind.JustifiedLine && el.Glyphs != null)
+                {
+                    double lineH = Math.Max(el.FontSize * 1.25, el.Height);
+                    foreach (PositionedGlyph g in el.Glyphs)
+                    {
+                        int off = g.Src - el.PrefixLen;
+                        if (off < 0) continue;
+                        double w = Math.Max(g.W, el.FontSize * 0.45);
+                        Rect r = new Rect(g.X, el.Y, w, lineH);
+                        if (r.Contains(pt))
+                        {
+                            return new TextHit
+                            {
+                                Valid = true,
+                                PageIndex = pageIndex,
+                                ChapterIndex = page.ChapterIndex,
+                                BlockIndex = el.BlockIndex,
+                                Offset = off,
+                                Bounds = r
+                            };
+                        }
+                        double cx = g.X + w * 0.5;
+                        double cy = el.Y + lineH * 0.5;
+                        double dx = pt.X - cx;
+                        double dy = pt.Y - cy;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestDistSq)
+                        {
+                            bestDistSq = d2;
+                            best = new TextHit
+                            {
+                                Valid = true,
+                                PageIndex = pageIndex,
+                                ChapterIndex = page.ChapterIndex,
+                                BlockIndex = el.BlockIndex,
+                                Offset = off,
+                                Bounds = r
+                            };
+                        }
+                    }
+                }
+            }
+
+            // Accept nearby hits within comfortable drag margin (34 DIP)
+            if (best.Valid && bestDistSq <= 34.0 * 34.0) return best;
+            return none;
+        }
+
+        public HighlightEntry HitTestHighlight(int pageIndex, Point pt, IList<HighlightEntry> highlights)
+        {
+            if (highlights == null || highlights.Count == 0) return null;
+            TextHit hit = HitTestChar(pageIndex, pt);
+            if (!hit.Valid) return null;
+            foreach (HighlightEntry h in highlights)
+            {
+                if (h.ChapterIndex == hit.ChapterIndex && h.BlockIndex == hit.BlockIndex
+                    && hit.Offset >= h.StartOffset && hit.Offset <= h.EndOffset)
+                {
+                    return h;
+                }
+            }
+            return null;
+        }
+
+        public string ExtractTextRange(ReadingAnchor a, ReadingAnchor b)
+        {
+            if (Epub == null || Epub.Chapters == null) return string.Empty;
+            ReadingAnchor start = a.CompareTo(b) <= 0 ? a : b;
+            ReadingAnchor end = a.CompareTo(b) <= 0 ? b : a;
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            int c0 = Math.Max(0, start.Chapter);
+            int c1 = Math.Min(Epub.Chapters.Count - 1, end.Chapter);
+            for (int c = c0; c <= c1; c++)
+            {
+                ChapterData ch = Epub.Chapters[c];
+                int b0 = (c == start.Chapter) ? Math.Max(0, start.Block) : 0;
+                int b1 = (c == end.Chapter) ? Math.Min(ch.Blocks.Count - 1, end.Block) : (ch.Blocks.Count - 1);
+                for (int blkIdx = b0; blkIdx <= b1; blkIdx++)
+                {
+                    ContentBlock blk = ch.Blocks[blkIdx];
+                    if (blk.Type == ContentBlockType.Illustration || blk.Type == ContentBlockType.Separator) continue;
+                    string plain = ApplyScript(RubyText.Strip(blk.Text ?? string.Empty));
+                    if (plain.Length == 0) continue;
+                    int s0 = (c == start.Chapter && blkIdx == start.Block) ? Math.Max(0, Math.Min(plain.Length - 1, start.Offset)) : 0;
+                    int s1 = (c == end.Chapter && blkIdx == end.Block) ? Math.Max(s0, Math.Min(plain.Length - 1, end.Offset)) : (plain.Length - 1);
+                    if (sb.Length > 0) sb.AppendLine();
+                    sb.Append(plain.Substring(s0, s1 - s0 + 1));
+                }
+            }
+            return sb.ToString().Trim();
+        }
+
+        public string GetPageSpeechText(int pageIndex)
+        {
+            if (pageIndex < 0 || pageIndex >= Pages.Count) return string.Empty;
+            RenderedPageData page = Pages[pageIndex];
+            if (page.Elements == null || page.Elements.Count == 0) return string.Empty;
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            foreach (PageElement el in page.Elements)
+            {
+                if (el.Kind == PageElementKind.Heading && !string.IsNullOrWhiteSpace(el.Text))
+                {
+                    sb.Append(el.Text.Trim()).Append("。");
+                }
+                else if (el.Kind == PageElementKind.VerticalHeadingColumn && el.Cells != null)
+                {
+                    foreach (VerticalCell c in el.Cells)
+                    {
+                        if (!string.IsNullOrEmpty(c.Text)) sb.Append(UnmapVerticalSpeechChar(c.Text));
+                    }
+                    sb.Append("。");
+                }
+                else if (el.Kind == PageElementKind.VerticalColumn && el.Cells != null)
+                {
+                    foreach (VerticalCell c in el.Cells)
+                    {
+                        if (c.Kind == VerticalTokenKind.BlankSpace) continue;
+                        if (!string.IsNullOrEmpty(c.Text)) sb.Append(UnmapVerticalSpeechChar(c.Text));
+                    }
+                }
+                else if (el.Kind == PageElementKind.JustifiedLine && el.Glyphs != null)
+                {
+                    foreach (PositionedGlyph g in el.Glyphs)
+                    {
+                        if (!string.IsNullOrEmpty(g.Text)) sb.Append(g.Text);
+                    }
+                }
+            }
+            return sb.ToString().Trim();
+        }
+
+        private static string UnmapVerticalSpeechChar(string s)
+        {
+            if (s == "﹁" || s == "﹂" || s == "﹃" || s == "﹄" || s == "︵" || s == "︶" || s == "︽" || s == "︾" || s == "︻" || s == "︼") return " ";
+            if (s == "︱") return "—";
+            if (s == "⋮") return "…";
+            if (s == "︰") return "：";
+            if (s == "︔") return "；";
+            return s;
         }
 
         #endregion
@@ -386,13 +679,14 @@ namespace BunkoShelf
 
         private void PaginateVerticalBunko()
         {
-            double padOuterX = Math.Max(38.0, PageWidth * 0.11);
-            double padTop = Math.Max(58.0, PageHeight * 0.105);
-            double padBottom = Math.Max(46.0, PageHeight * 0.088);
+            double mFactor = GetMarginFactor(true);
+            double padOuterX = Math.Min(PageWidth * 0.24, Math.Max(22.0, PageWidth * mFactor));
+            double padTop = Math.Max(52.0, PageHeight * (Options.MarginLevel == 0 ? 0.082 : (Options.MarginLevel == 2 ? 0.125 : 0.105)));
+            double padBottom = Math.Max(42.0, PageHeight * (Options.MarginLevel == 0 ? 0.072 : (Options.MarginLevel == 2 ? 0.108 : 0.088)));
 
             double leftLimitX = padOuterX;
             double startColCenterX = PageWidth - padOuterX - FontSize * 0.5;
-            double colStep = Math.Round(FontSize * 1.90, 1);
+            double colStep = Math.Round(FontSize * Options.LineHeightScale, 1);
             double cellStep = Math.Round(FontSize * 1.07, 1);
             double contentBottom = Math.Max(padTop + 140.0, PageHeight - padBottom);
             double colUsableH = contentBottom - padTop;
@@ -407,7 +701,7 @@ namespace BunkoShelf
             for (int cIdx = 0; cIdx < Epub.Chapters.Count; cIdx++)
             {
                 ChapterData ch = Epub.Chapters[cIdx];
-                string chTitle = string.IsNullOrEmpty(ch.Title) ? string.Format("第 {0} 章", cIdx + 1) : ch.Title;
+                string chTitle = ApplyScript(string.IsNullOrEmpty(ch.Title) ? string.Format("第 {0} 章", cIdx + 1) : ch.Title);
                 RenderedPageData currentPage = new RenderedPageData
                 {
                     PageIndex = Pages.Count,
@@ -472,12 +766,12 @@ namespace BunkoShelf
                             FontSize = 13.0
                         });
 
-                        string htext = RubyText.Strip(block.Text ?? string.Empty).Replace('\n', ' ');
+                        string htext = ApplyScript(RubyText.Strip(block.Text ?? string.Empty).Replace('\n', ' '));
                         List<VerticalToken> hTokens = TokenizeVertical(htext, false);
                         int pos = 0;
                         while (pos < hTokens.Count)
                         {
-                            if (colX - hFont * 0.5 < leftLimitX)
+                            if (colX - hFont * 0.5 < leftLimitX && currentPage.Elements.Count > 0)
                             {
                                 startNewPage();
                                 MarkAnchor(currentPage, bIdx, hTokens[pos].Src);
@@ -485,6 +779,7 @@ namespace BunkoShelf
                             PageElement hCol = new PageElement
                             {
                                 Kind = PageElementKind.VerticalHeadingColumn,
+                                BlockIndex = bIdx,
                                 X = colX,
                                 Y = sinkTop,
                                 FontSize = hFont,
@@ -558,7 +853,17 @@ namespace BunkoShelf
                         List<RubySpan> spans;
                         string plain = RubyText.Parse(block.Text ?? string.Empty, out spans);
                         if (string.IsNullOrWhiteSpace(plain)) continue;
-                        if (colX - FontSize * 0.5 < leftLimitX) startNewPage();
+                        if (Options.ScriptMode != 0)
+                        {
+                            plain = ApplyScript(plain);
+                            for (int si = 0; si < spans.Count; si++)
+                            {
+                                RubySpan rs = spans[si];
+                                rs.Ruby = ApplyScript(rs.Ruby);
+                                spans[si] = rs;
+                            }
+                        }
+                        if (colX - FontSize * 0.5 < leftLimitX && currentPage.Elements.Count > 0) startNewPage();
 
                         bool isDialogue = IsDialogueStart(plain);
                         List<VerticalToken> tokens = TokenizeVertical(plain, !isDialogue);
@@ -567,11 +872,12 @@ namespace BunkoShelf
                         bool firstColOfPara = true;
                         while (idx < tokens.Count)
                         {
-                            if (colX - FontSize * 0.5 < leftLimitX) startNewPage();
+                            if (colX - FontSize * 0.5 < leftLimitX && currentPage.Elements.Count > 0) startNewPage();
 
                             PageElement colEl = new PageElement
                             {
                                 Kind = PageElementKind.VerticalColumn,
+                                BlockIndex = bIdx,
                                 X = colX,
                                 Y = padTop,
                                 FontSize = FontSize,
@@ -831,16 +1137,17 @@ namespace BunkoShelf
 
         private void PaginateHorizontalJustified()
         {
-            double padX = Math.Max(44.0, PageWidth * 0.135);
-            double padTop = Math.Max(56.0, PageHeight * 0.095);
-            double padBottom = Math.Max(50.0, PageHeight * 0.09);
-            double contentW = Math.Max(160.0, PageWidth - padX * 2.0);
+            double mFactor = GetMarginFactor(false);
+            double padX = Math.Min(PageWidth * 0.24, Math.Max(26.0, PageWidth * mFactor));
+            double padTop = Math.Max(50.0, PageHeight * (Options.MarginLevel == 0 ? 0.078 : (Options.MarginLevel == 2 ? 0.115 : 0.095)));
+            double padBottom = Math.Max(44.0, PageHeight * (Options.MarginLevel == 0 ? 0.072 : (Options.MarginLevel == 2 ? 0.108 : 0.09)));
+            double contentW = Math.Max(140.0, PageWidth - padX * 2.0);
             double contentBottom = Math.Max(padTop + 120.0, PageHeight - padBottom);
 
-            double lineHeight = Math.Round(FontSize * 1.92, 1);
-            double paraGap = Math.Round(FontSize * 0.60, 1);
-            double headingFont = Math.Round(FontSize * 1.42, 1);
-            double headingLineH = Math.Round(headingFont * 1.48, 1);
+            double lineHeight = Math.Round(FontSize * Options.LineHeightScale, 1);
+            double paraGap = Math.Round(FontSize * (Options.LineHeightScale * 0.32), 1);
+            double headingFont = Math.Round(Math.Min(FontSize * 1.40, 44.0), 1);
+            double headingLineH = Math.Round(headingFont * 1.44, 1);
 
             if (Epub == null || Epub.Chapters.Count == 0)
             {
@@ -852,7 +1159,7 @@ namespace BunkoShelf
             for (int cIdx = 0; cIdx < Epub.Chapters.Count; cIdx++)
             {
                 ChapterData ch = Epub.Chapters[cIdx];
-                string chTitle = string.IsNullOrEmpty(ch.Title) ? string.Format("第 {0} 章", cIdx + 1) : ch.Title;
+                string chTitle = ApplyScript(string.IsNullOrEmpty(ch.Title) ? string.Format("第 {0} 章", cIdx + 1) : ch.Title);
                 RenderedPageData currentPage = new RenderedPageData
                 {
                     PageIndex = Pages.Count,
@@ -902,7 +1209,7 @@ namespace BunkoShelf
                             cursorY += FontSize * 0.85;
                         }
 
-                        string htext = RubyText.Strip(block.Text ?? string.Empty).Replace('\n', ' ');
+                        string htext = ApplyScript(RubyText.Strip(block.Text ?? string.Empty).Replace('\n', ' '));
                         List<string> hLines = WrapSimpleLines(htext, contentW * 0.94, headingFont);
                         double needed = hLines.Count * headingLineH + FontSize * 1.4;
                         if (cursorY + needed > contentBottom && currentPage.Elements.Count > 0)
@@ -916,6 +1223,7 @@ namespace BunkoShelf
                             currentPage.Elements.Add(new PageElement
                             {
                                 Kind = PageElementKind.Heading,
+                                BlockIndex = bIdx,
                                 Text = hl,
                                 X = padX,
                                 Y = cursorY,
@@ -975,6 +1283,16 @@ namespace BunkoShelf
                         List<RubySpan> spans;
                         string plain = RubyText.Parse(block.Text ?? string.Empty, out spans);
                         if (string.IsNullOrWhiteSpace(plain)) continue;
+                        if (Options.ScriptMode != 0)
+                        {
+                            plain = ApplyScript(plain);
+                            for (int si = 0; si < spans.Count; si++)
+                            {
+                                RubySpan rs = spans[si];
+                                rs.Ruby = ApplyScript(rs.Ruby);
+                                spans[si] = rs;
+                            }
+                        }
 
                         bool isDialogue = IsDialogueStart(plain);
                         string prefix = isDialogue ? string.Empty : "\u3000\u3000";
@@ -983,7 +1301,7 @@ namespace BunkoShelf
 
                         for (int li = 0; li < justifiedLines.Count; li++)
                         {
-                            if (cursorY + lineHeight > contentBottom) startNewPage();
+                            if (cursorY + lineHeight > contentBottom && currentPage.Elements.Count > 0) startNewPage();
                             List<PositionedGlyph> line = justifiedLines[li];
                             int firstSrc = 0;
                             if (line.Count > 0) firstSrc = Math.Max(0, line[0].Src - prefix.Length);
@@ -991,6 +1309,8 @@ namespace BunkoShelf
                             currentPage.Elements.Add(new PageElement
                             {
                                 Kind = PageElementKind.JustifiedLine,
+                                BlockIndex = bIdx,
+                                PrefixLen = prefix.Length,
                                 X = padX,
                                 Y = cursorY,
                                 Width = contentW,
@@ -1227,10 +1547,23 @@ namespace BunkoShelf
             bool isLeftPage,
             bool drawGutterShadow)
         {
+            DrawPage(dc, pageIndex, theme, isLeftPage, drawGutterShadow, null);
+        }
+
+        public void DrawPage(
+            DrawingContext dc,
+            int pageIndex,
+            ReaderTheme theme,
+            bool isLeftPage,
+            bool drawGutterShadow,
+            PageRenderOverlay overlay)
+        {
             Color paper = BookTextureFactory.GetPaperColor(theme);
             Color ink = BookTextureFactory.GetInkColor(theme);
             Color muted = BookTextureFactory.GetMutedColor(theme);
             bool night = theme == ReaderTheme.QuietNight;
+            double zoom = overlay != null && overlay.ZoomScale > 0.5 ? overlay.ZoomScale : 1.0;
+            bool darkInvert = night && (overlay == null || overlay.DarkInvertImages);
 
             Rect pageRect = new Rect(0, 0, PageWidth, PageHeight);
             dc.DrawRectangle(ColorUtil.FrozenBrush(paper), null, pageRect);
@@ -1263,13 +1596,17 @@ namespace BunkoShelf
 
             if (pageIndex < 0 || pageIndex >= Pages.Count) return;
 
-            // Fixed-page books (PDF / CBZ / Image ZIP): render crisp page image fitted cleanly into physical spread!
+            // Fixed-page books (PDF / CBZ / Image ZIP): render crisp zoomed bitmap + optional QuietNight eye-care inversion!
             if (Epub != null && Epub.IsFixedPageBook && Epub.FixedPageProvider != null)
             {
-                int targetPx = (int)Math.Ceiling(PageWidth * Math.Max(1.6, PixelsPerDip * 1.5));
+                int targetPx = (int)Math.Ceiling(PageWidth * Math.Max(1.6, PixelsPerDip * 1.5) * Math.Max(1.0, zoom));
                 BitmapSource pageBmp = Epub.FixedPageProvider.RenderPage(pageIndex, targetPx);
                 if (pageBmp != null)
                 {
+                    if (darkInvert && string.Equals(Epub.Format, "PDF", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pageBmp = NightPageFilter.Apply(pageBmp);
+                    }
                     double padSide = 16.0;
                     double padTopBot = 20.0;
                     double availW = Math.Max(60.0, PageWidth - padSide * 2.0);
@@ -1316,11 +1653,12 @@ namespace BunkoShelf
             Pen rulePen = new Pen(ColorUtil.FrozenBrush(Color.FromArgb(42, muted.R, muted.G, muted.B)), 0.75);
             rulePen.Freeze();
 
-            double padX = IsVertical ? Math.Max(38.0, PageWidth * 0.11) : Math.Max(44.0, PageWidth * 0.135);
+            double padX = Math.Min(PageWidth * 0.24, Math.Max(IsVertical ? 22.0 : 26.0, PageWidth * GetMarginFactor(IsVertical)));
 
+            string bookTitleText = ApplyScript(Epub != null ? Epub.Title : string.Empty);
             string headerText = isLeftPage
-                ? (IsVertical ? (page.ChapterTitle ?? string.Empty) : (Epub != null ? Epub.Title : string.Empty))
-                : (IsVertical ? (Epub != null ? Epub.Title : string.Empty) : (page.ChapterTitle ?? string.Empty));
+                ? (IsVertical ? (page.ChapterTitle ?? string.Empty) : bookTitleText)
+                : (IsVertical ? bookTitleText : (page.ChapterTitle ?? string.Empty));
 
             if (!string.IsNullOrEmpty(headerText))
             {
@@ -1333,8 +1671,14 @@ namespace BunkoShelf
 
             if (IsVertical)
             {
-                double ruleY = Math.Max(58.0, PageHeight * 0.105) - 13.0;
+                double ruleY = Math.Max(52.0, PageHeight * (Options.MarginLevel == 0 ? 0.082 : (Options.MarginLevel == 2 ? 0.125 : 0.105))) - 13.0;
                 dc.DrawLine(rulePen, new Point(padX, ruleY), new Point(PageWidth - padX, ruleY));
+            }
+
+            // Draw Highlights, Active Selection & Search Match washes BEHIND crisp text glyphs
+            if (overlay != null)
+            {
+                DrawTextOverlays(dc, page, overlay, night);
             }
 
             foreach (PageElement el in page.Elements)
@@ -1387,9 +1731,14 @@ namespace BunkoShelf
                 }
                 else if (el.Kind == PageElementKind.Illustration)
                 {
-                    BitmapSource img = GetImage(el.ImageKey);
+                    int capPx = zoom > 1.25 ? 3200 : 1800;
+                    BitmapSource img = GetImage(el.ImageKey, capPx);
                     if (img != null)
                     {
+                        if (darkInvert && Epub != null && Epub.IsImageDominantBook)
+                        {
+                            img = NightPageFilter.Apply(img);
+                        }
                         Rect imgRect = ComputeIllustrationRect(el, img);
                         dc.PushClip(new RectangleGeometry(imgRect, 2.0, 2.0));
                         dc.DrawImage(img, imgRect);
@@ -1403,6 +1752,194 @@ namespace BunkoShelf
                 pageLabel, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, OrnamentTypeface, 10.5, mutedBrush, PixelsPerDip);
             double px = isLeftPage ? padX : (PageWidth - padX - pft.Width);
             dc.DrawText(pft, new Point(px, PageHeight - 28.0));
+        }
+
+        private void DrawTextOverlays(DrawingContext dc, RenderedPageData page, PageRenderOverlay overlay, bool night)
+        {
+            // Collect chapter highlights quickly
+            List<HighlightEntry> chHighlights = null;
+            if (overlay.Highlights != null && overlay.Highlights.Count > 0)
+            {
+                foreach (HighlightEntry h in overlay.Highlights)
+                {
+                    if (h.ChapterIndex == page.ChapterIndex)
+                    {
+                        if (chHighlights == null) chHighlights = new List<HighlightEntry>();
+                        chHighlights.Add(h);
+                    }
+                }
+            }
+
+            ReadingAnchor selMin = overlay.HasSelection
+                ? (overlay.SelStart.CompareTo(overlay.SelEnd) <= 0 ? overlay.SelStart : overlay.SelEnd)
+                : new ReadingAnchor();
+            ReadingAnchor selMax = overlay.HasSelection
+                ? (overlay.SelStart.CompareTo(overlay.SelEnd) <= 0 ? overlay.SelEnd : overlay.SelStart)
+                : new ReadingAnchor();
+
+            // Precompute search query hit ranges per block in this chapter if needed
+            Dictionary<int, List<int[]>> searchRanges = null;
+            if (!string.IsNullOrEmpty(overlay.SearchQuery) && Epub != null && page.ChapterIndex >= 0 && page.ChapterIndex < Epub.Chapters.Count)
+            {
+                string q = ApplyScript(overlay.SearchQuery.Trim());
+                if (q.Length > 0)
+                {
+                    ChapterData ch = Epub.Chapters[page.ChapterIndex];
+                    HashSet<int> blocksOnPage = new HashSet<int>();
+                    foreach (PageElement el in page.Elements)
+                    {
+                        if (el.Kind == PageElementKind.VerticalColumn || el.Kind == PageElementKind.JustifiedLine)
+                            blocksOnPage.Add(el.BlockIndex);
+                    }
+                    foreach (int bIdx in blocksOnPage)
+                    {
+                        if (bIdx < 0 || bIdx >= ch.Blocks.Count) continue;
+                        string plain = ApplyScript(RubyText.Strip(ch.Blocks[bIdx].Text ?? string.Empty));
+                        int pos = 0;
+                        while (pos < plain.Length)
+                        {
+                            int hit = plain.IndexOf(q, pos, StringComparison.OrdinalIgnoreCase);
+                            if (hit < 0) break;
+                            if (searchRanges == null) searchRanges = new Dictionary<int, List<int[]>>();
+                            List<int[]> list;
+                            if (!searchRanges.TryGetValue(bIdx, out list))
+                            {
+                                list = new List<int[]>();
+                                searchRanges[bIdx] = list;
+                            }
+                            list.Add(new int[] { hit, hit + q.Length - 1 });
+                            pos = hit + q.Length;
+                        }
+                    }
+                }
+            }
+
+            if (chHighlights == null && !overlay.HasSelection && searchRanges == null) return;
+
+            Brush[] hlBrushes = new Brush[]
+            {
+                ColorUtil.FrozenBrush(night ? Color.FromArgb(78, 200, 141, 98) : Color.FromArgb(54, 158, 90, 60)),
+                ColorUtil.FrozenBrush(night ? Color.FromArgb(74, 214, 168, 78) : Color.FromArgb(62, 198, 148, 56)),
+                ColorUtil.FrozenBrush(night ? Color.FromArgb(74, 118, 168, 128) : Color.FromArgb(54, 92, 138, 102))
+            };
+            Pen[] notePens = new Pen[]
+            {
+                new Pen(ColorUtil.FrozenBrush(night ? Color.FromRgb(200, 141, 98) : Color.FromRgb(158, 90, 60)), 1.4),
+                new Pen(ColorUtil.FrozenBrush(night ? Color.FromRgb(214, 168, 78) : Color.FromRgb(178, 126, 38)), 1.4),
+                new Pen(ColorUtil.FrozenBrush(night ? Color.FromRgb(118, 168, 128) : Color.FromRgb(76, 122, 86)), 1.4)
+            };
+            foreach (Pen np in notePens) np.Freeze();
+
+            Brush selBrush = ColorUtil.FrozenBrush(night ? Color.FromArgb(94, 200, 141, 98) : Color.FromArgb(72, 158, 90, 60));
+            Brush searchBrush = ColorUtil.FrozenBrush(night ? Color.FromArgb(95, 224, 174, 68) : Color.FromArgb(88, 228, 176, 62));
+
+            foreach (PageElement el in page.Elements)
+            {
+                if (el.Kind == PageElementKind.VerticalColumn && el.Cells != null)
+                {
+                    double halfW = el.FontSize * 0.56;
+                    foreach (VerticalCell cell in el.Cells)
+                    {
+                        if (cell.Src < 0 || cell.Kind == VerticalTokenKind.BlankSpace) continue;
+                        Rect r = new Rect(el.X - halfW, cell.Y, halfW * 2.0, cell.CellSize + 0.6);
+
+                        if (chHighlights != null)
+                        {
+                            foreach (HighlightEntry h in chHighlights)
+                            {
+                                if (h.BlockIndex == el.BlockIndex && cell.Src >= h.StartOffset && cell.Src <= h.EndOffset)
+                                {
+                                    int ci = Math.Max(0, Math.Min(2, h.ColorIndex));
+                                    dc.DrawRectangle(hlBrushes[ci], null, r);
+                                    if (!string.IsNullOrWhiteSpace(h.Note))
+                                    {
+                                        dc.DrawLine(notePens[ci], new Point(r.Left, r.Top), new Point(r.Left, r.Bottom));
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (searchRanges != null)
+                        {
+                            List<int[]> sList;
+                            if (searchRanges.TryGetValue(el.BlockIndex, out sList))
+                            {
+                                foreach (int[] rng in sList)
+                                {
+                                    if (cell.Src >= rng[0] && cell.Src <= rng[1])
+                                    {
+                                        dc.DrawRectangle(searchBrush, null, r);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (overlay.HasSelection)
+                        {
+                            ReadingAnchor cur = new ReadingAnchor(page.ChapterIndex, el.BlockIndex, cell.Src);
+                            if (cur.CompareTo(selMin) >= 0 && cur.CompareTo(selMax) <= 0)
+                            {
+                                dc.DrawRectangle(selBrush, null, r);
+                            }
+                        }
+                    }
+                }
+                else if (el.Kind == PageElementKind.JustifiedLine && el.Glyphs != null)
+                {
+                    double bandH = el.FontSize * 1.24;
+                    double bandY = el.Y + Math.Max(0, (el.FontSize * 0.08));
+                    foreach (PositionedGlyph g in el.Glyphs)
+                    {
+                        int off = g.Src - el.PrefixLen;
+                        if (off < 0) continue;
+                        Rect r = new Rect(g.X - 0.3, bandY, Math.Max(g.W, el.FontSize * 0.45) + 0.8, bandH);
+
+                        if (chHighlights != null)
+                        {
+                            foreach (HighlightEntry h in chHighlights)
+                            {
+                                if (h.BlockIndex == el.BlockIndex && off >= h.StartOffset && off <= h.EndOffset)
+                                {
+                                    int ci = Math.Max(0, Math.Min(2, h.ColorIndex));
+                                    dc.DrawRectangle(hlBrushes[ci], null, r);
+                                    if (!string.IsNullOrWhiteSpace(h.Note))
+                                    {
+                                        dc.DrawLine(notePens[ci], new Point(r.Left, r.Bottom), new Point(r.Right, r.Bottom));
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (searchRanges != null)
+                        {
+                            List<int[]> sList;
+                            if (searchRanges.TryGetValue(el.BlockIndex, out sList))
+                            {
+                                foreach (int[] rng in sList)
+                                {
+                                    if (off >= rng[0] && off <= rng[1])
+                                    {
+                                        dc.DrawRectangle(searchBrush, null, r);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (overlay.HasSelection)
+                        {
+                            ReadingAnchor cur = new ReadingAnchor(page.ChapterIndex, el.BlockIndex, off);
+                            if (cur.CompareTo(selMin) >= 0 && cur.CompareTo(selMax) <= 0)
+                            {
+                                dc.DrawRectangle(selBrush, null, r);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         private void DrawVerticalColumnElement(DrawingContext dc, PageElement el, Brush inkBrush, Brush mutedBrush, Brush rubyBrush, Pen rulePen)
@@ -1484,6 +2021,11 @@ namespace BunkoShelf
 
         public BitmapSource RenderPageToBitmap(int pageIndex, ReaderTheme theme, bool isLeftPage, double supersample)
         {
+            return RenderPageToBitmap(pageIndex, theme, isLeftPage, supersample, null);
+        }
+
+        public BitmapSource RenderPageToBitmap(int pageIndex, ReaderTheme theme, bool isLeftPage, double supersample, PageRenderOverlay overlay)
+        {
             double s = Math.Max(1.5, supersample);
             int pxW = Math.Max(64, (int)Math.Ceiling(PageWidth * s));
             int pxH = Math.Max(64, (int)Math.Ceiling(PageHeight * s));
@@ -1491,7 +2033,7 @@ namespace BunkoShelf
             DrawingVisual dv = new DrawingVisual();
             using (DrawingContext dc = dv.RenderOpen())
             {
-                DrawPage(dc, pageIndex, theme, isLeftPage, true);
+                DrawPage(dc, pageIndex, theme, isLeftPage, true, overlay);
             }
 
             RenderTargetBitmap rtb = new RenderTargetBitmap(pxW, pxH, 96 * s, 96 * s, PixelFormats.Pbgra32);
